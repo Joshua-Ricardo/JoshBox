@@ -1,0 +1,28 @@
+name: CI
+
+# Runs the test suite on every push and pull request. The bootable payload itself
+# (kernel + signed runtime blobs) cannot be built here -- those live outside the public
+# repo -- so releases are built and signed on the maintainer's machine (see RELEASING.md).
+# Everything that is pure source, including the glyph atlas, is exercised here.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Build the glyph atlas (pure stdlib; several tests need it)
+        run: python3 tools/build_font_atlas.py build/desktop/jbfont.bin
+
+      - name: Run the test suite
+        run: python3 -m unittest discover -s tests -v

@@ -48,7 +48,7 @@ MKINDEX = ROOT / "private/phoenix-release36/opt-frontend/mkindex"
 MKINDEX_SHA256 = "089cc01598e5d8e147fab01bfe4b000384858e30203a39a61337281e5a496e88"
 
 
-def build(out, box_name=None):
+def build(out, box_name=None, version=None):
     display, host = branding.resolve(box_name)
     if '"' in RDINIT or "'" in RDINIT:
         raise ValueError("rdinit script must not contain quotes")
@@ -81,7 +81,9 @@ def build(out, box_name=None):
     # BOLT flashes usbdisk0:config.bin and secure_factory.bin at startup; never ship them.
     if any(p.name.lower() in FACTORY_FILES for p in out.iterdir()):
         raise ValueError("payload contains a file BOLT would flash")
-    (out / "version.txt").write_text(payload_version() + "\n")  # over-the-air updates compare this
+    # Over-the-air updates compare this. make_release.py pins it to the release tag;
+    # a plain build stamps the date + commit so dev builds stay distinguishable.
+    (out / "version.txt").write_text((version or payload_version()) + "\n")
     sums = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n"
                    for p in sorted(out.iterdir()))
     (out / "SHA256SUMS").write_text(sums)
@@ -105,8 +107,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "build/usb/joshbox")
     parser.add_argument("--name", help="box name to brand in (default: JoshBox)")
+    parser.add_argument("--version", help="pin version.txt (default: date + commit)")
     args = parser.parse_args()
-    print(build(args.out, box_name=args.name), end="")
+    print(build(args.out, box_name=args.name, version=args.version), end="")
     print(f"kernel arguments: {len(KERNEL_ARGS)} bytes")
 
 
