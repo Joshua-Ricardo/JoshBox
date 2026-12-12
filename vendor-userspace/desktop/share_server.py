@@ -29,10 +29,10 @@ import time
 import uuid
 import xml.etree.ElementTree as ET
 
-import desktop_web
 from xml.sax.saxutils import escape
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import desktop_web  # noqa: E402  (sibling module: needs the path insert above under python3 -I)
 from desktop_media import discover_recordings  # noqa: E402
 from desktop_stock import stock_recordings  # noqa: E402
 
