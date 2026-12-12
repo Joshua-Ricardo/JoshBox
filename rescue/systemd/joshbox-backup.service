@@ -1,0 +1,25 @@
+[Unit]
+Description=JoshBox resumable BOLT eMMC user-area acquisition
+Requires=joshbox-backup.socket
+After=joshbox-backup.socket
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+SupplementaryGroups=dialout
+WorkingDirectory=/home/pi/Development/JoshBox
+Sockets=joshbox-backup.socket
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+ExecStartPre=/usr/bin/mkdir /home/pi/Development/JoshBox/private/overnight/spool/one-shot
+ExecStart=/usr/bin/python3 -m tools.run_bolt_backup fetch-emmc-first flash0 private/overnight/spool --scratch-verified --max-chunks 944
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/pi/Development/JoshBox/private/overnight/spool
+# The UART interlock must see the existing /tmp/tmux-UID socket.
+PrivateTmp=no
+RuntimeMaxSec=6h

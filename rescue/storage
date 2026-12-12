@@ -1,0 +1,44 @@
+#!/bin/busybox sh
+# Run inside the rescue initramfs. Image bytes go to stdout.
+set -eu
+
+case "${1:-}" in
+inventory)
+    cat /proc/partitions
+    for path in /sys/block/mmcblk* /sys/block/sd*; do
+        [ -f "$path/size" ] || continue
+        printf '%s sectors=%s ro=%s device=%s\n' "${path##*/}" \
+            "$(cat "$path/size")" "$(cat "$path/ro")" "$(readlink -f "$path")"
+    done
+    ;;
+read-emmc)
+    base=${2:?expected eMMC device name}
+    region=${3:?expected user, boot1 or boot2}
+    case "$base" in
+        mmcblk[0-9]) ;;
+        *) echo "Expected an mmcblk device basename" >&2; exit 1 ;;
+    esac
+    [ "$(cat "/sys/block/$base/device/type")" = MMC ]
+    [ "$(cat "/sys/block/$base/removable")" = 0 ]
+    case "$region" in
+        user) device=$base; sectors=7733248 ;;
+        boot1) device=${base}boot0; sectors=4096 ;;
+        boot2) device=${base}boot1; sectors=4096 ;;
+        *) echo "Unknown region" >&2; exit 1 ;;
+    esac
+    [ "$(cat "/sys/block/$device/size")" = "$sectors" ] ||
+        { echo "Device size differs from BOLT inventory" >&2; exit 1; }
+    [ ! -t 1 ] || { echo "Refusing to send raw bytes to an interactive terminal" >&2; exit 1; }
+    for node in "/sys/class/block/$base" "/sys/class/block/$device" /sys/class/block/"${base}"p*; do
+        [ -f "$node/ro" ] || continue
+        path=/dev/${node##*/}
+        blockdev --setro "$path"
+        [ "$(blockdev --getro "$path")" = 1 ]
+    done
+    exec dd if="/dev/$device" bs=1048576
+    ;;
+*)
+    echo "Usage: rescue-storage inventory | read-emmc mmcblkN user|boot1|boot2" >&2
+    exit 2
+    ;;
+esac

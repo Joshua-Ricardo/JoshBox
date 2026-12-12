@@ -1,0 +1,7 @@
+JoshBox update, 11 December (5)
+## New
+A start-up animation instead of the black screen while JoshBox starts
+HDMI-CEC: switching the TV off works; turning it on now tries harder (3 wake-ups)
+## Please test next
+Watch the next start: is the black gap gone? (Settings › Restart JoshBox)
+TV off with the TV remote, then JoshBox's power button twice: does the TV wake?

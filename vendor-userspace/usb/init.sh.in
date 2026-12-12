@@ -1,0 +1,215 @@
+#!/bin/sh
+# JoshBox standalone start in the Alpine RAM root (from the USB stick).
+# Mirrors the reviewed serial launch steps; nothing is written outside tmpfs.
+export HOME=/root TERM=vt100 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+hostname @BOX_HOST@
+ip link set lo up
+ip link set eth0 up 2>/dev/null
+s=/tmp/recording-stage
+t=/tmp/fetch-tuner
+app=/tmp/joshbox-app
+log=/tmp/joshbox-boot.log
+step() { echo "JOSHBOX_STEP $*"; }
+echo JOSHBOX_BOOT_BEGIN
+(
+set -e
+test "$(uname -r)" = 4.1.20-1.9
+test "$(stat -f -c %T /tmp)" = tmpfs
+if grep -Eq '^/dev/(mmcblk|sd)' /proc/mounts; then exit 3; fi
+step verify; cd "$s"; sha256sum -c SHA256SUMS >/dev/null; cd /
+step runtime; sh "$s/stage-runtime.sh" >/dev/null
+step prune
+# RAM: the root lives in tmpfs. Drop what nothing here uses (prune.txt: Phoenix's own
+# Tvheadend, ffmpeg and X11 libraries, about 77 MiB) and the staging copies now in place.
+while read -r p; do
+  case "$p" in /usr/*|/var/cache/*) case "$p" in *..*) ;; *) rm -rf "$p" ;; esac ;; esac
+done < "$s/prune.txt"
+rm -rf /var/lib/phoenix/initramfs "$s/debug" "$s/debugfs.tar" "$t/tmp/nexus.ko" "$s"/*.ts "$s"/*.ts.json
+echo "JOSHBOX_RAM_FREE $(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)M"
+step nxserver
+# setsid: init.sh runs on ttyS0; leaving its process group lets nxserver survive the
+# SIGHUP sent when this script (the session leader) exits.
+(setsid @NXSERVER@ </dev/null >"$t/tmp/nx.log" 2>&1 &)
+i=0; while ! grep -q nxserver_ipc /proc/net/unix; do i=$((i+1)); test $i -lt 40; sleep 1; done
+# Read-only probe for HDMI-CEC (switching the TV off from the box's power button): which
+# CEC entry points the vendor NEXUS libraries and nxserver offer. Logged only.
+python3 -I -c '
+import re, sys
+for path in sys.argv[1:]:
+    try:
+        data = open(path, "rb").read()
+    except OSError:
+        continue
+    names = sorted(set(m.decode() for m in re.findall(rb"(?:NEXUS_Cec|NxClient_[A-Za-z]*Cec|cec)[A-Za-z_]{0,40}", data)))[:40]
+    print("JOSHBOX_CEC", path.rsplit("/", 1)[-1], " ".join(names) or "none")
+' "$t/lib/libnexus.so" "$t/lib/libnxclient.so" "$t/usr/local/bin/nxserver/nxserver" || true
+# The desktop bundle, unpacked early so the boot animation (splash.py) can fill the time
+# until the desktop draws (owner request 2026-12-11: the screen was black for ~10 s).
+mkdir -m 700 "$app"; tar -xzf "$s/fetch-ram.tar.gz" -C "$app"; rm -f "$s/fetch-ram.tar.gz"
+(cd "$app" && sha256sum -c SHA256SUMS >/dev/null)
+cp "$app"/arm/fetch-surface "$app"/arm/jb-cec "$app"/arm/nx-remote "$app"/arm/fetch-pat.so "$t/tmp/"
+cp "$app/jbfont.bin" "$t/tmp/jbfont.bin"
+rm -f /tmp/joshbox-desktop-shown
+(cd "$app" && setsid python3 -I splash.py </dev/null >/tmp/joshbox-splash.log 2>&1 &)
+step tuner
+# Phoenix tuner manager: four DVB-T tuners on 127.0.0.1:9990. Started once per boot;
+# it must not be restarted without a reboot, so nothing supervises it.
+cp "$s/tuner-manager" "$t/tuner-manager"; chmod 700 "$t/tuner-manager"; mkdir -p "$t/opt/tuner-manager"
+(setsid chroot "$t" /lib/ld-linux-armhf.so.3 --library-path /opt/tuner-libs:/lib:/opt/stock-extra \
+  /tuner-manager </dev/null >"$t/tmp/manager.log" 2>&1 &)
+i=0
+while [ $i -lt 60 ] && ! grep -q MANAGER_READY "$t/tmp/manager.log" 2>/dev/null; do i=$((i+1)); sleep 1; done
+if grep -q MANAGER_READY "$t/tmp/manager.log"; then echo JOSHBOX_TUNER_READY; else echo JOSHBOX_TUNER_FAILED; fi
+step state
+# Resume positions: the JoshBox stick only (removable, marker checked while read-only),
+# then writable with synchronous writes. Only joshbox-state/ is written.
+u=/mnt/fl-state
+mkdir -p "$u"
+for b in /sys/block/sd?; do
+  [ "$(cat "$b/removable")" = 1 ] || continue
+  d=/dev/${b##*/}1
+  mount -t vfat -o ro,nodev,nosuid,noexec "$d" "$u" 2>/dev/null || continue
+  if [ "$(cat "$u/joshbox/usb-id.txt" 2>/dev/null)" = JOSHBOX_USB_V1 ] &&
+     mount -o remount,rw,sync,noatime "$u" && mkdir -p "$u/joshbox-state"; then
+    echo JOSHBOX_STATE_USB; break
+  fi
+  umount "$u"
+done
+grep -q " $u vfat rw," /proc/mounts || echo JOSHBOX_STATE_RAM
+step clock
+# docs/RECORDING_SPEC.md, Clock: the last saved time is a lower bound (approximate). The
+# recorder later sets the clock from the broadcast TDT. Home network (DHCP, kept renewed)
+# unless the owner put joshbox-state/network-off on the stick; then NTP time, the internet
+# TV guide and recording sharing (docs/RECORDING_SPEC.md). Nothing reaches beyond the LAN
+# except NTP and the guide download.
+st=/mnt/fl-state/joshbox-state
+restore_clock() {
+  python3 -I -c '
+import json, sys, time
+try:
+    saved = int(json.load(open(sys.argv[1])))
+except (OSError, ValueError, TypeError):
+    sys.exit(0)
+if 1735689600 <= saved > time.time():
+    time.clock_settime(time.CLOCK_REALTIME, saved)
+    json.dump({"source": "saved"}, open(sys.argv[2], "w"))
+    print("JOSHBOX_CLOCK_SAVED")
+  ' "$1/last-time" "$1/clock.json" 2>/dev/null || true
+}
+restore_clock "$st"
+net=off
+if [ ! -e "$st/network-off" ]; then
+  net=on
+  (setsid sh -c '
+    st=$1
+    udhcpc -i eth0 -f -S -t 5 -T 3 -A 20 -x hostname:@BOX_HOST@ >/dev/null 2>&1 &
+    i=0
+    while ! ip -4 addr show eth0 2>/dev/null | grep -q "inet "; do
+      # A cable plugged in later still counts: keep waiting (logged once after 10 minutes).
+      i=$((i+1)); [ $i = 300 ] && echo JOSHBOX_DHCP_SLOW; sleep 2
+    done
+    echo JOSHBOX_NETWORK_UP
+    wget -q -O /dev/null http://127.0.0.1:9990/led/internet/on 2>/dev/null
+    servers=$(grep -E "^[A-Za-z0-9.:-]+$" "$st/ntp-servers" 2>/dev/null || true)
+    [ -e "$st/ntp-servers" ] && [ -z "$servers" ] && { echo JOSHBOX_NTP_OFF; exit 0; }
+    [ -n "$servers" ] || servers=pool.ntp.org
+    for attempt in 1 2 3; do
+      for srv in $servers; do
+        if timeout 20 ntpd -n -q -p "$srv" >/dev/null 2>&1; then
+          printf "{\"source\": \"ntp\"}\n" > "$st/clock.json"; echo JOSHBOX_CLOCK_NTP; exit 0
+        fi
+      done
+      sleep 30
+    done
+    echo JOSHBOX_NTP_FAILED' _ "$st" </dev/null >>/tmp/joshbox-network.log 2>&1 &)
+fi
+echo "JOSHBOX_NETWORK $net"
+step hdd
+# Owner decision 2026-12-09: JoshBox writes to the internal HDD (recordings, live pause
+# buffer, Tvheadend config and guide database) to keep RAM free (docs/RECORDING_SPEC.md).
+# Only the known internal disk is mounted read-write, and JoshBox writes only under
+# /JoshBox/. An empty joshbox-state/hdd-readonly on the stick restores the read-only mount.
+h="$t/media/hdd"
+mode=ram
+identity() {
+  [ "$(cat /sys/class/block/sda/size 2>/dev/null)" = 1953525168 ] &&
+  [ "$(cat /sys/class/block/sda1/start)" = 1 ] &&
+  [ "$(cat /sys/class/block/sda1/size)" = 1953520064 ] &&
+  readlink -f /sys/class/block/sda/device | grep -q sata
+}
+approved="sda 1953525168 sda1 1 1953520064"
+[ -e /mnt/fl-state/joshbox-state/hdd-readonly ] && approved=readonly
+if [ "$approved" = "sda 1953525168 sda1 1 1953520064" ] && identity && mkdir -p "$h" &&
+   mount -t xfs -o rw,noatime,nodev,nosuid,noexec /dev/sda1 "$h" &&
+   { if [ -d "$h/FetchLinux" ] && [ ! -d "$h/JoshBox" ]; then
+       mv "$h/FetchLinux" "$h/JoshBox" && echo JOSHBOX_HDD_MIGRATED; fi; true; } &&
+   mkdir -p "$h/JoshBox/recordings" "$h/JoshBox/tvheadend" "$h/JoshBox/timeshift"; then
+  rm -f "$h/JoshBox/timeshift/"live*.ts "$h/JoshBox/timeshift/"live*.nav
+  mode=hdd; echo JOSHBOX_HDD_WRITABLE
+  # Owner, 2026-12-10: everything but the boot files lives on the HDD. The first time, copy
+  # the stick's state (not its logs) there; the stick keeps its copy as a backup and its
+  # boot flags (network-off, ntp-servers, hdd-readonly, recorder-off).
+  hs="$h/JoshBox/state"
+  if [ ! -d "$hs" ]; then
+    rm -rf "$hs.new" && mkdir -m 700 "$hs.new" &&
+    { [ ! -d "$st" ] || cp -R "$st/." "$hs.new/"; } && rm -rf "$hs.new/logs" &&
+    mv "$hs.new" "$hs" && echo JOSHBOX_STATE_MOVED_TO_HDD
+  fi
+  [ -d "$hs" ] && echo JOSHBOX_STATE_HDD && restore_clock "$hs"
+  # Developer mode (devmode.py): a secret flag on the stick enables it and is saved to the
+  # HDD, so it survives reboots even after the stick flag is removed. Never auto-disabled.
+  [ -f "$st/devmode" ] && [ -d "$hs" ] && cp "$st/devmode" "$hs/devmode" 2>/dev/null &&
+    chmod 600 "$hs/devmode" 2>/dev/null && echo JOSHBOX_DEVMODE_FROM_STICK
+elif grep -q "^/dev/sda1 " /proc/mounts; then
+  umount "$h"; echo JOSHBOX_HDD_SKIPPED
+elif identity &&
+   blockdev --setro /dev/sda && blockdev --setro /dev/sda1 &&
+   [ "$(blockdev --getro /dev/sda1)" = 1 ] && mkdir -p "$h" &&
+   mount -t xfs -o ro,norecovery,nodev,nosuid,noexec /dev/sda1 "$h"; then
+  if grep "^/dev/sda1 $h xfs ro," /proc/mounts | grep -qw norecovery; then
+    echo JOSHBOX_HDD_READONLY
+  else
+    umount "$h"; echo JOSHBOX_HDD_SKIPPED
+  fi
+else
+  echo JOSHBOX_HDD_SKIPPED
+fi
+step desktop
+cd "$app"
+# Uploads (desktop_upload.py): the repackaging tools wait on the HDD, not in RAM.
+if [ "$mode" = hdd ] && [ -f arm/ffmpeg-tools.tar.gz ] && mkdir -p "$h/JoshBox/tools" &&
+   cp arm/ffmpeg-tools.tar.gz "$h/JoshBox/tools/ffmpeg-tools.tar.gz.new" &&
+   mv "$h/JoshBox/tools/ffmpeg-tools.tar.gz.new" "$h/JoshBox/tools/ffmpeg-tools.tar.gz"; then
+  rm -f arm/ffmpeg-tools.tar.gz
+fi
+# Phoenix release 36 NAV indexer (pinned; desktop_index.py probes it before use).
+cp "$s/mkindex" "$t/tmp/mkindex" && chmod 755 "$t/tmp/mkindex" || echo JOSHBOX_MKINDEX_MISSING
+step recorder
+# Tvheadend recording (docs/RECORDING_SPEC.md): RAM test mode unless the HDD is writable.
+# joshbox-state/recorder-off on the stick disables it. A failure leaves the desktop.
+w=/tmp/joshbox-state
+mkdir -m 700 -p "$w"
+rec=off
+if [ ! -e /mnt/fl-state/joshbox-state/recorder-off ] && [ -f "$s/tvh-lean-root.tar.gz" ] &&
+   mkdir -m 755 "$w/tvh-root" && tar -xzf "$s/tvh-lean-root.tar.gz" -C "$w/tvh-root" &&
+   (cd "$w/tvh-root" && sha256sum -c SHA256SUMS >/dev/null) && rm -f "$s/tvh-lean-root.tar.gz"; then
+  if [ "$mode" = hdd ]; then c="$h/JoshBox/tvheadend"; else c="$w/tvh-config"; fi
+  python3 -I "$app/pvr/recorder.py" seed --config "$c" --tvh-root "$w/tvh-root" && rec=$mode
+fi
+echo "JOSHBOX_RECORDER $rec"
+share=""; [ "$net" = on ] && share=--share
+(setsid python3 -I supervise.py --desktop native --persistent --recorder "$rec" $share \
+  </dev/null >"$s/desktop.log" 2>&1 &)
+) >"$log" 2>&1
+rc=$?
+grep JOSHBOX_STEP "$log" | tail -1
+if [ "$rc" = 0 ]; then echo JOSHBOX_READY | tee -a "$log"; else echo "JOSHBOX_BOOT_FAILED rc=$rc (see $log)"; tail -5 "$log"; fi
+# After an automatic (STARTUP) boot BOLT leaves the serial console silent: keep the boot
+# log on the stick. supervise.py copies the other logs and memory.log every minute.
+# The other logs go to the HDD, written by supervise.py; if that cannot start (2026-12-10:
+# an import error left no trace), this small record on the stick still shows why.
+if grep -q " /mnt/fl-state vfat rw," /proc/mounts; then
+  mkdir -p /mnt/fl-state/joshbox-state/logs && cp "$log" /mnt/fl-state/joshbox-state/logs/boot.log
+  (sleep 20; tail -c 16384 /tmp/recording-stage/desktop.log > /mnt/fl-state/joshbox-state/logs/supervise-start.log 2>/dev/null) </dev/null >/dev/null 2>&1 &
+fi
+echo 'Serial shell follows. Services run in the background.'

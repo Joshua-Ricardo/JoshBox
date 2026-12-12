@@ -1,0 +1,14 @@
+# Build outputs and toolchains (regenerated; some contain vendor blobs — never commit)
+build/
+/private/
+/bootlogs/
+# Python
+__pycache__/
+*.pyc
+# Update signing key and any secrets (must never be published)
+update-key
+*.pem
+*.key
+# Local scratch
+*.log
+*.tmp

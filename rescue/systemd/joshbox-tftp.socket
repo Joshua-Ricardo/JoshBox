@@ -1,0 +1,7 @@
+[Unit]
+Description=JoshBox TFTP on isolated Ethernet
+
+[Socket]
+ListenDatagram=192.168.77.1:69
+BindToDevice=eth0
+Service=joshbox-tftp.service

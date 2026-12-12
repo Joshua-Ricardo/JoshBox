@@ -1,0 +1,8 @@
+[Unit]
+Description=JoshBox private firmware receive socket on isolated Ethernet
+Conflicts=joshbox-tftp.socket
+
+[Socket]
+ListenDatagram=192.168.77.1:69
+BindToDevice=eth0
+Service=joshbox-backup.service
