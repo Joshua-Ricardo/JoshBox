@@ -48,8 +48,6 @@ READ_ONLY = {
                     "/tmp/fetch-tuner/tmp/nx.log; do echo \"--- $f\"; test -e $f && grep -v ' HTTP/1.1\" 200' $f | tail -12; done"),
     "nx-log-tail": "tail -6 /tmp/fetch-tuner/tmp/nx.log; dmesg | tail -5",
     "nx-log-head": "head -8 /tmp/fetch-tuner/tmp/nx.log; grep -n -i -E 'unknown|invalid|error' /tmp/fetch-tuner/tmp/nx.log | head -5",
-    "scan-progress": f"wc -l {STAGE}/titles.jsonl; tail -2 {STAGE}/titles.jsonl; grep /dev/sda /proc/mounts || echo HDD_UNMOUNTED",
-    "scan-results": f"cat {STAGE}/titles.jsonl",
     "boot-log": "cat /tmp/joshbox-boot.log; echo ---; tail -8 /tmp/recording-stage/desktop.log /tmp/joshbox-state/native-desktop.log 2>&1",
     "ir-codes": "grep -oE 'PLAYER_(IR|KEY) CODE=[0-9a-f]+|PLAYER_(TRICK|SPEED|RATE|SEEK|RESUME)[^ ]*.{0,60}' /tmp/joshbox-state/native-desktop.log | sort | uniq -c | sort -rn | head -40",
     "nav-head": "cd /tmp/fetch-tuner/media/hdd/PVR && f=$(ls record*.nav | head -1) && ls -l $f ${f%.nav}.mpg && hexdump -C $f | head -8",
@@ -167,72 +165,11 @@ def launch_stop():
             "awk '{print $1}'); do kill -TERM $p || :; done; echo LAUNCH_STOP_SENT")
 
 
-# Read-only stock HDD inspection (approved 2026-12-08). The disk identity and
-# geometry checks match the 2026-12-06 guarded probe.
-HDD_MOUNT = "/tmp/fetch-hdd-ro"
-SCAN = "/tmp/joshbox-scan"
-SCAN_FILES = {"scan_pvr_titles.py": "tools/scan_pvr_titles.py", "scan-dvb.py": "pvr/dvb.py"}
-HDD_GUARD = (GUARD + f"h={HDD_MOUNT}; test \"$(cat /sys/class/block/sda/size)\" = 1953525168; "
-             "test \"$(cat /sys/class/block/sda1/start)\" = 1; "
-             "test \"$(cat /sys/class/block/sda1/size)\" = 1953520064; "
-             "readlink -f /sys/class/block/sda/device | grep -q 'sata'; mkdir -p $h; "
-             "blockdev --setro /dev/sda; blockdev --setro /dev/sda1; "
-             "test \"$(blockdev --getro /dev/sda)\" = 1; test \"$(blockdev --getro /dev/sda1)\" = 1; "
-             "mount -t xfs -o ro,norecovery,nodev,nosuid,noexec /dev/sda1 $h; "
-             "grep \"^/dev/sda1 $h xfs ro,\" /proc/mounts | grep -qw norecovery || { umount $h; exit 7; }; ")
-# BusyBox ash did not run an EXIT trap in these subshells (2026-12-08), so every
-# HDD operation unmounts explicitly, whatever its body returned.
-HDD_RELEASE = "umount /tmp/fetch-hdd-ro; if grep -q ' /tmp/fetch-hdd-ro ' /proc/mounts; then exit 8; fi; "
-
-
-def hdd_index():
-    return (HDD_GUARD + "rc=0; (set -e; cd $h/PVR; "
-            "for f in .MediaIndexFILE .MediaIndexFILE_ch_val dlna.txt; do echo \"=== $f $(sha256sum $f | cut -c1-64)\"; "
-            "gzip -c $f | base64; done) || rc=$?; cd /; " + HDD_RELEASE + "exit $rc")
-
-
-def hdd_scan_prepare():
-    checks = "".join(f"{hashlib.sha256((ROOT / repo).read_bytes()).hexdigest()}  {STAGE}/{name}\\n"
-                     for name, repo in SCAN_FILES.items())
-    return (GUARD + f"printf '{checks}' | sha256sum -c -; test ! -e {SCAN}; "
-            f"mkdir -p {SCAN}/tools {SCAN}/pvr; cp {STAGE}/scan_pvr_titles.py {SCAN}/tools/; "
-            f"cp {STAGE}/scan-dvb.py {SCAN}/pvr/dvb.py; : > {SCAN}/pvr/__init__.py; echo SCAN_READY")
-
-
-def hdd_scan():
-    return (f"set -e; test -r {SCAN}/pvr/dvb.py; test ! -e {STAGE}/titles.jsonl; (" + HDD_GUARD
-            + f"rc=0; timeout 1800 python3 -I {SCAN}/tools/scan_pvr_titles.py $h/PVR || rc=$?; "
-            + HDD_RELEASE + f"echo SCAN_EXIT=$rc) </dev/null >{STAGE}/titles.jsonl 2>&1 & echo SCAN_STARTED")
-
-
-# State-changing operations, each reviewed and run only after owner approval.
-def hdd_tree():
-    """Directory totals and candidate database files, names and sizes only."""
-    return (HDD_GUARD + "rc=0; (set -e; cd $h; du -k -d 2 . | sort -rn | head -50; echo === FILES; "
-            "find . -xdev -type f -size -65536k ! -path './PVR/*' ! -path './chrome_config/*' "
-            "\\( -name '*.db' -o -name '*.sqlite*' -o -name '*.xml' -o -name '*.json' -o -name '*.dat' "
-            "-o -name '*.inf' -o -name '*.ini' -o -name '*.txt' \\) -exec ls -l {} + | head -80) || rc=$?; "
-            "cd /; " + HDD_RELEASE + "exit $rc")
-
-
-def hdd_recordings_db():
-    """Export only the stock recordings table backups (no account data)."""
-    return (HDD_GUARD + "rc=0; (set -e; cd $h; for f in sql_backup_recordings.txt sql_backup_series_tag.txt; "
-            "do echo \"=== $f $(sha256sum $f | cut -c1-64)\"; gzip -9 -c $f | base64; done) || rc=$?; "
-            "cd /; " + HDD_RELEASE + "exit $rc")
-
-
-def hdd_unmount():
-    return "set -e; cd /; " + HDD_RELEASE + "echo HDD_UNMOUNTED"
-
-
-APPROVED = {f"tvh-rerun-r{ROUND}": r2_command, "hdd-unmount": hdd_unmount,
+APPROVED = {f"tvh-rerun-r{ROUND}": r2_command,
             "launch-prepare": launch_prepare, "launch-runtime": launch_runtime,
             "launch-nxserver": launch_nxserver, "launch-pvr": launch_pvr,
-            "launch-desktop": launch_desktop, "launch-stop": launch_stop,
-            "hdd-index": hdd_index, "hdd-scan-prepare": hdd_scan_prepare,
-            "hdd-scan": hdd_scan, "hdd-tree": hdd_tree, "hdd-recordings-db": hdd_recordings_db}
-APPROVED_TIMEOUT = {"hdd-index": 240, "hdd-recordings-db": 290, "launch-runtime": 240, "launch-nxserver": 60, "launch-pvr": 90,
+            "launch-desktop": launch_desktop, "launch-stop": launch_stop}
+APPROVED_TIMEOUT = {"launch-runtime": 240, "launch-nxserver": 60, "launch-pvr": 90,
                     "launch-desktop": 60}
 BOOT_COMMAND = "batch -fatfs usbdisk0:phoenix/d00.txt"
 USB_BOOT_COMMAND = "batch -fatfs usbdisk0:joshbox/f00.txt"
@@ -439,7 +376,7 @@ def main():
     run.add_argument("names", nargs="+", choices=sorted(READ_ONLY))
     run.add_argument("--timeout", type=float, default=15)
     upload = sub.add_parser("upload", help="copy a reviewed file to the RAM stage")
-    upload.add_argument("name", choices=sorted({**R2_FILES, **SCAN_FILES}))
+    upload.add_argument("name", choices=sorted(R2_FILES))
     approved = sub.add_parser("approved", help="run one owner-approved operation")
     approved.add_argument("name", choices=sorted(APPROVED))
     launch = sub.add_parser("upload-launch", help="upload build/launch files listed in its manifest")
@@ -563,7 +500,7 @@ def main():
                 print(f"{name}: {body.strip()} in {time.monotonic() - started:.0f}s", flush=True)
             return 0
         if args.action == "upload":
-            data = (ROOT / {**R2_FILES, **SCAN_FILES}[args.name]).read_bytes()
+            data = (ROOT / R2_FILES[args.name]).read_bytes()
             for command in upload_commands(data, args.name):
                 body, code = execute(fd, journal, command, 30)
                 if code:

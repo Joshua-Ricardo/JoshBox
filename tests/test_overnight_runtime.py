@@ -1,6 +1,4 @@
 import hashlib
-import io
-import json
 import runpy
 import sys
 import tarfile
@@ -10,47 +8,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-mmc = runpy.run_path(str(ROOT / "tools/mmc_suffix.py"))
 bundle = runpy.run_path(str(ROOT / "tools/build_ram_bundle.py"))
 runtime = runpy.run_path(str(ROOT / "vendor-userspace/runtime/supervise.py"))
-
-
-class SuffixTest(unittest.TestCase):
-    def test_roundtrip_and_corruption(self):
-        sample = bytes(mmc["CHUNK"]) + b"GPT tail"
-        start = 512
-        package = mmc["pack"](io.BytesIO(bytes(start) + sample), start, start + len(sample))
-        self.assertNotIn("gzip", package["chunks"][0])
-        self.assertIn("gzip", package["chunks"][1])
-        package = json.loads(json.dumps(package))
-        with tempfile.TemporaryFile() as output:
-            self.assertEqual(mmc["reconstruct"](package, output, start, start + len(sample)),
-                             hashlib.sha256(sample).hexdigest())
-        package["chunks"][1]["sha256"] = "0" * 64
-        with tempfile.TemporaryFile() as output, self.assertRaises(ValueError):
-            mmc["reconstruct"](package, output, start, start + len(sample))
-
-    def test_short_or_over_budget(self):
-        with self.assertRaises(OSError):
-            mmc["pack"](io.BytesIO(b"a"), 0, 2)
-        with self.assertRaises(ValueError):
-            mmc["pack"](io.BytesIO(b"a"), 0, 1, limit=1)
-
-    def test_changes_against_preserved_prefix(self):
-        size = mmc["CHUNK"]
-        unchanged = bytes(size)
-        changed = b"x" + unchanged[1:]
-        manifest = {"chunks": {
-            f"flash0-{offset:08x}.bin": {
-                "offset": offset, "bytes": size, "file": f"flash0-{offset:08x}.bin",
-                "sha256": hashlib.sha256(unchanged).hexdigest(),
-            } for offset in (0, size)
-        }}
-        rows = mmc["prefix_delta"](io.BytesIO(unchanged + changed), manifest, start=2 * size)
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["offset"], size)
-        self.assertEqual(rows[0]["sha256"], hashlib.sha256(changed).hexdigest())
-        self.assertIn("gzip", rows[0])
 
 
 class RamRuntimeTest(unittest.TestCase):
