@@ -459,15 +459,79 @@ class ButtonsTest(unittest.TestCase):
 
     def test_settings_rows(self):
         menu = Menu([])
-        menu.settings_rows = lambda: [("Learn remote buttons", "0 learned"), ("TV guide region", "Perth")]
+        menu.settings_rows = lambda: [("What's new", ""), ("Restart JoshBox", "Press OK twice")]
         menu.tab = MAIN.index("Settings")
         self.assertEqual(menu.key("ok"), "draw")
         self.assertEqual(menu.setting, 0)
         self.assertEqual(menu.key("down"), "draw")
         self.assertEqual(menu.key("ok"), "setting")
+        self.assertFalse(menu.in_advanced)
         self.assertEqual(menu.key("back"), "draw")
         self.assertIsNone(menu.setting)
         desktop(menu)
+
+    def advanced_menu(self):
+        from desktop_ui import ADVANCED
+        menu = Menu([])
+        top = [("What's new", ""), ("Report a problem", ""), ("Restart JoshBox", ""), (ADVANCED, "")]
+        advanced = [("Learn remote buttons", "0 learned"), ("TV guide region", "Perth"),
+                    ("Update source", "Not set")]
+        menu.settings_rows = lambda: advanced if menu.in_advanced else top
+        menu.tab = MAIN.index("Settings")
+        return menu
+
+    def test_settings_advanced_submenu(self):
+        menu = self.advanced_menu()
+        menu.key("ok")
+        for _ in range(5):  # down stops at the last row, Advanced
+            menu.key("down")
+        self.assertEqual(menu.setting, 3)
+        self.assertEqual(menu.key("ok"), "draw")  # opens Advanced; nothing for native.py to do
+        self.assertTrue(menu.in_advanced)
+        self.assertEqual(menu.setting, 0)
+        self.assertIn("Settings › Advanced", desktop(menu).texts())
+        self.assertIn("Learn remote buttons", desktop(menu).texts())
+        menu.key("down")
+        self.assertEqual(menu.key("ok"), "setting")  # TV guide region, handled by native.py
+        self.assertEqual(menu.settings_rows()[menu.setting][0], "TV guide region")
+        for _ in range(5):
+            menu.key("down")
+        self.assertEqual(menu.setting, 2)
+        self.assertEqual(menu.key("back"), "draw")  # back to Settings, on Advanced
+        self.assertFalse(menu.in_advanced)
+        self.assertEqual(menu.setting, 3)
+        self.assertIn("Settings", desktop(menu).texts())
+        self.assertNotIn("Settings › Advanced", desktop(menu).texts())
+        self.assertEqual(menu.key("back"), "draw")  # and out of the list
+        self.assertIsNone(menu.setting)
+
+    def test_settings_advanced_resets(self):
+        menu = self.advanced_menu()
+        menu.key("ok")
+        menu.setting = 3
+        menu.key("ok")
+        self.assertTrue(menu.in_advanced)
+        self.assertEqual(menu.key("home"), "draw")  # Home leaves Settings altogether
+        self.assertFalse(menu.in_advanced)
+        self.assertEqual(menu.settings_rows()[-1][0], "Advanced")
+        menu.tab = MAIN.index("Settings")
+        menu.key("ok")  # Settings opens at its top level again
+        self.assertEqual((menu.setting, menu.in_advanced), (0, False))
+        menu.setting = 3
+        menu.key("ok")
+        menu.key("exit")  # Exit goes Home, as everywhere else
+        self.assertEqual((menu.section, menu.setting, menu.in_advanced), ("Home", None, False))
+
+    def test_settings_advanced_help_and_hints(self):
+        menu = self.advanced_menu()
+        menu.key("ok")
+        menu.setting = 3
+        menu.key("ok")
+        self.assertIn("OK change  ·  Back to Settings", desktop(menu).texts())
+        menu.help = ("Report a problem", "x", [("-", "line")])
+        self.assertEqual(menu.key("back"), "draw")  # the card closes; Advanced stays open
+        self.assertIsNone(menu.help)
+        self.assertTrue(menu.in_advanced)
 
     def test_learning_screen_draws(self):
         menu = Menu([])

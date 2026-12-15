@@ -350,7 +350,7 @@ def collect(state_dir, live=LIVE_LOGS, logs_dir=None, box_name="joshbox", versio
 
     update = _json(state / "update-status.json") if state is not None else {}
     if update:
-        text = f"{update.get('state', '?')}: {update.get('message', '')}".strip()
+        text = f"{update.get('message') or update.get('state', '?')} [{update.get('state', '?')}]"
         if update.get("detail") and update.get("state") == "error":
             text += f" ({update['detail']})"
         if type(update.get("checked")) in (int, float):

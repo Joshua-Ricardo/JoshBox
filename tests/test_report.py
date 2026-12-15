@@ -181,7 +181,7 @@ class ReportTest(unittest.TestCase):
         for secret in ("Seinfeld", "Bluey", "192.168", "10.1.2.3", "4526de99", "ABC TV", "Seven"):
             self.assertNotIn(secret, report)
         for wanted in ("Version: 1.4.0", "Service restarts: recorder x1, share x2", "Tuners: 4 tuners, 1 busy",
-                       "Updates: error: Update failed", "Recent errors:", "Before the last restart:"):
+                       "Updates: Update failed, nothing changed [error]", "Recent errors:", "Before the last restart:"):
             self.assertIn(wanted, report)
         self.assertLessEqual(len(report.encode()), desktop_report.MAX_REPORT)
 
