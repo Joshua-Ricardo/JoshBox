@@ -138,20 +138,34 @@ def autorec_conf(rule, channel_uuid, config_uuid):
     return conf
 
 
-def add_series_rule(path, title):
-    """Desktop "Record series": a contains rule for the exact title, unique episodes."""
+def add_series_rule(path, title, channel=""):
+    """Desktop "Record every episode": record this exact title (case-insensitive, anchored)
+    on the programme's channel, unique episodes. A "contains" rule matched any title holding
+    the words anywhere, on any channel ("Dune" also recorded "Lady Of The Dunes ...").
+
+    Rules written by older builds ({"match": "contains", "channel": ""}) still load and work
+    unchanged; choosing the series again upgrades that rule in place to this form. Returns
+    False when an equivalent rule already exists."""
     rules = load_json(path, [])
     if not isinstance(rules, list):
         rules = []
-    if any(isinstance(r, dict) and str(r.get("title", "")).casefold() == title.casefold()
-           for r in rules):
+    title = title.strip()
+    channel = channel.strip() if isinstance(channel, str) else ""
+    for rule in rules:
+        if not (isinstance(rule, dict) and str(rule.get("title", "")).strip().casefold()
+                == title.casefold()):
+            continue
+        if rule.get("match", "contains") == "contains" and not rule.get("channel"):
+            rule.update(title=title, match="exact", channel=channel)  # old Series-button rule
+            write_json(path, rules)
+            return True
         return False
     base = re.sub(r"[^a-z0-9]+", "-", title.casefold()).strip("-")[:30] or "rule"
     taken = {r.get("id") for r in rules if isinstance(r, dict)}
     rule_id, n = base, 2
     while rule_id in taken:
         rule_id, n = f"{base[:26]}-{n}", n + 1
-    rules.append({"id": rule_id, "title": title, "match": "contains", "channel": "",
+    rules.append({"id": rule_id, "title": title, "match": "exact", "channel": channel,
                   "dedup": "unique", "enabled": True})
     write_json(path, rules)
     return True

@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -173,10 +174,49 @@ class RulesTest(unittest.TestCase):
             self.assertEqual(ids, ["bluey", "bluey-2"])
             rows = desktop_services.rule_programmes(path)
             self.assertEqual([(r.title, r.rule_id) for r in rows], [("Bluey", "bluey"), ("Bluey!", "bluey-2")])
-            self.assertEqual(rows[0].detail, "On   Contains   Any channel")
+            self.assertEqual(rows[0].detail, "On   Exact   Any channel")
             self.assertTrue(desktop_services.delete_rule(path, "bluey"))
             self.assertFalse(desktop_services.delete_rule(path, "bluey"))
             self.assertEqual([r.rule_id for r in desktop_services.rule_programmes(path)], ["bluey-2"])
+
+    def test_series_rule_matches_only_the_exact_title_on_its_channel(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "rules.json"
+            self.assertTrue(recorder.add_series_rule(path, "Dune", "9Go! HD"))
+            rules, errors = recorder.valid_rules(json.loads(path.read_text()))
+            self.assertEqual(errors, [])
+            (rule,) = rules
+            self.assertEqual((rule["match"], rule["channel"]), ("exact", "9Go! HD"))
+            pattern = re.compile(recorder.title_regex(rule), re.IGNORECASE)  # TVHREGEX_CASELESS
+            self.assertTrue(pattern.search("Dune"))
+            self.assertTrue(pattern.search("DUNE"))
+            self.assertFalse(pattern.search("Lady Of The Dunes: Hunting A Cape Cod Killer"))
+            self.assertFalse(pattern.search("Dune: Part Two"))
+            conf = recorder.autorec_conf(rule, "a" * 32, "c" * 32)
+            self.assertEqual(conf["channel"], "a" * 32)
+            # Punctuation in a title is literal, never a regex.
+            self.assertTrue(recorder.add_series_rule(path, "Who? (1978)", ""))
+            rule = recorder.valid_rules(json.loads(path.read_text()))[0][1]
+            self.assertTrue(re.search(recorder.title_regex(rule), "Who? (1978)"))
+            self.assertFalse(re.search(recorder.title_regex(rule), "Who (1978)"))
+
+    def test_old_series_rules_keep_loading_and_upgrade_when_chosen_again(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "rules.json"
+            old = [{"id": "dune", "title": "Dune", "match": "contains", "channel": "",
+                    "dedup": "unique", "enabled": True},
+                   {"id": "news", "title": "News", "match": "contains", "channel": "ABC TV"}]
+            path.write_text(json.dumps(old))
+            rules, errors = recorder.valid_rules(json.loads(path.read_text()))
+            self.assertEqual(errors, [])
+            self.assertEqual([r["match"] for r in rules], ["contains", "contains"])
+            self.assertTrue(recorder.add_series_rule(path, "dune", "9Go! HD"))
+            saved = json.loads(path.read_text())
+            self.assertEqual(saved[0], {"id": "dune", "title": "dune", "match": "exact",
+                                        "channel": "9Go! HD", "dedup": "unique", "enabled": True})
+            self.assertEqual(saved[1], old[1])  # a rule with a channel is left as written
+            self.assertFalse(recorder.add_series_rule(path, "Dune", "9Go! HD"))
+            self.assertFalse(recorder.add_series_rule(path, "News", "ABC TV"))
 
 
 def clock_packet(table, body):

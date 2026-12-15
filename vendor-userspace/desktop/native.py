@@ -850,7 +850,7 @@ def run(menu, playback, renderer, panels=None, live=None, remote=None, state_dir
                         from pvr.recorder import add_series_rule
                         title = menu.information.title
                         try:
-                            added = add_series_rule(menu.rules_file, title)
+                            added = add_series_rule(menu.rules_file, title, menu.information.channel)
                             menu.notice = ("Series rule added   recordings follow the guide" if added
                                            else "A rule for this series already exists")
                         except OSError:
