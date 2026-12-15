@@ -133,6 +133,12 @@ def system_info(media_root, state_dir=None):
         import devmode
         if devmode.enabled(state_dir):
             lines.append("Developer mode  ON — restart/update controls unlocked")
+            # tools/deploy.py pair asks for this: shown only in developer mode, i.e. to someone
+            # holding the remote in front of the TV; it never goes over the network.
+            from desktop_update import control_key, spaced
+            key = control_key(state_dir)
+            if key is not None:
+                lines.append(f"Control key  {spaced(key)}")
     try:
         for line in Path("/proc/meminfo").read_text().splitlines():
             if line.startswith("MemAvailable:"):
@@ -295,11 +301,9 @@ def settings_rows(state_dir, remote, share_enabled, updater=None, advanced=False
         if share_enabled:
             rows.append(("Share recordings on the network", "On" if current["share"] else "Off"))
         if updater is not None and updater.enabled():
-            try:
-                source = json.loads((Path(state_dir) / "update.json").read_text()).get("url", "")
-            except (OSError, ValueError, AttributeError):
-                source = ""
-            rows.append(("Update source", source or "Not set"))
+            from pvr.update import load_config
+            config = load_config(state_dir)
+            rows.append(("Update source", config["source"] if config else "Not set"))
         return rows
     address = network_address()
     rows = [("What's new", "About this update, and what to try next")]

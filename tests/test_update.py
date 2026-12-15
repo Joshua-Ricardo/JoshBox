@@ -1,20 +1,27 @@
 import hashlib
+import hmac
 import json
+import os
+import urllib.error
 import urllib.request
 from pathlib import Path
 import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from http.server import ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tools"), str(ROOT / "vendor-userspace/desktop")]
-from pvr import update  # noqa: E402
+from pvr import ed25519, update  # noqa: E402
 import update_server  # noqa: E402
 from desktop_update import Updater  # noqa: E402
 
-KEY = bytes(range(32))
+KEY = bytes(range(32))  # legacy HMAC key (old boxes' update.json)
+SEED = bytes(range(100, 132))  # test release key (Ed25519 seed)
+PUBLIC = ed25519.public_key(SEED)
+OTHER_SEED = bytes(range(200, 232))
 
 
 def payload(folder, version, extra=b""):
@@ -28,41 +35,93 @@ def payload(folder, version, extra=b""):
     (folder / "version.txt").write_text(version + "\n")
 
 
-class UpdateTest(unittest.TestCase):
+def built_in(*keys):
+    """Pretend the payload was built with these release keys."""
+    return mock.patch.object(update, "RELEASE_PUBLIC_KEYS", tuple(k.hex() for k in keys))
+
+
+class ServedUpdate(unittest.TestCase):
+    """A stick with v1, a local server offering v2, and a box state folder."""
+    served_version = "v2"
+    installed_version = "v1"
+
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, self.tmp)
         self.served = self.tmp / "served"
-        payload(self.served, "v2", b"new")
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), update_server.handler(self.served, KEY))
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
+        payload(self.served, self.served_version, b"new")
+        self.serve(SEED, None)
         self.stick = self.tmp / "stick"
-        payload(self.stick / "joshbox", "v1")
+        payload(self.stick / "joshbox", self.installed_version)
         self.state = self.stick / "joshbox-state"
         self.state.mkdir()
         (self.state / "devmode").write_text("test")  # exercise the dev path (local test server)
-        self.configure(KEY)
+        self.configure()
+        patcher = built_in(PUBLIC)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
-    def configure(self, key):
-        url = f"http://127.0.0.1:{self.server.server_address[1]}/"
-        (self.state / "update.json").write_text(json.dumps({"url": url, "key": key.hex()}))
+    def serve(self, seed, legacy, folder=None, release=False):
+        if getattr(self, "server", None) is not None:
+            self.server.shutdown()
+            self.server.server_close()
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), update_server.handler(
+            folder or self.served, seed, legacy, release=release))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(lambda server=self.server: (server.shutdown(), server.server_close()))
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}/"
 
-    def test_non_dev_box_is_pinned_to_github(self):
-        # Without the developer-mode marker the url override is ignored and the source is the
-        # project's GitHub releases; a device on the network cannot repoint it.
+    def configure(self, **extra):
+        (self.state / "update.json").write_text(json.dumps({"url": self.base, **extra}))
+
+    def github(self):
+        """An opener that sends the pinned GitHub URL to the local server instead."""
+        def opener(request, **kwargs):
+            url = request.full_url.replace(update.DEFAULT_SOURCE, self.base)
+            return urllib.request.urlopen(urllib.request.Request(url, headers=dict(request.headers)), **kwargs)
+        return opener
+
+
+class UpdateTest(ServedUpdate):
+    def test_non_dev_box_is_pinned_to_github_and_needs_no_update_json(self):
+        # Without the developer-mode marker the url override, extra keys and the legacy HMAC
+        # key are all ignored; the built-in release key is all it trusts.
         (self.state / "devmode").unlink()
-        base, key, label = update.load_config(self.state)
-        self.assertEqual(base, update.DEFAULT_SOURCE)
-        self.assertEqual(label, "GitHub " + update.RELEASE_REPO)
+        self.configure(key=KEY.hex(), public_key=ed25519.public_key(OTHER_SEED).hex())
+        config = update.load_config(self.state)
+        self.assertEqual(config["base"], update.DEFAULT_SOURCE)
+        self.assertEqual(config["source"], "GitHub " + update.RELEASE_REPO)
+        self.assertEqual((config["keys"], config["hmac"], config["dev"]), ([PUBLIC], None, False))
+        (self.state / "update.json").unlink()
+        self.assertEqual(update.load_config(self.state)["keys"], [PUBLIC])
         # With the marker, the local url is honoured again.
         (self.state / "devmode").write_text("test")
-        self.assertEqual(update.load_config(self.state)[0].rstrip("/") + "/",
-                         f"http://127.0.0.1:{self.server.server_address[1]}/")
+        self.configure()
+        self.assertEqual(update.load_config(self.state)["base"], self.base)
+
+    def test_a_build_without_a_release_key_has_updates_off(self):
+        (self.state / "devmode").unlink()
+        with built_in():
+            self.assertIsNone(update.load_config(self.state))
+            self.assertEqual(update.run(self.stick, self.state, False)["state"], "off")
+
+    def test_developer_extras(self):
+        other = ed25519.public_key(OTHER_SEED)
+        self.configure(public_key=other.hex(), key=KEY.hex())
+        config = update.load_config(self.state)
+        self.assertEqual((config["keys"], config["hmac"]), ([PUBLIC, other], KEY))
+        self.configure(public_key=[other.hex(), "zz", "00"], key="00ff")  # bad ones are skipped
+        config = update.load_config(self.state)
+        self.assertEqual((config["keys"], config["hmac"]), ([PUBLIC, other], None))
+        (self.state / "update.json").write_text(json.dumps({"source": "github", "github": "someone/fork"}))
+        self.assertEqual(update.load_config(self.state)["base"],
+                         "https://github.com/someone/fork/releases/latest/download/")
+        (self.state / "update.json").unlink()  # developer mode without a file: GitHub, built-in key
+        self.assertEqual(update.load_config(self.state)["base"], update.DEFAULT_SOURCE)
 
     def test_check_then_install_swaps_the_payload(self):
-        self.assertEqual(update.run(self.stick, self.state, False)["state"], "available")
+        status = update.run(self.stick, self.state, False)
+        self.assertEqual((status["state"], status["signed"]), ("available", "ed25519"))
         self.assertEqual(update.current_version(self.stick), "v1")
         status = update.locked_run(self.stick, self.state, True, self.tmp / "hdd/updates")
         self.assertEqual(status["state"], "ready", status)
@@ -85,32 +144,77 @@ class UpdateTest(unittest.TestCase):
         status = update.run(self.stick, self.state, False, running="v2")
         self.assertEqual((status["state"], status["message"]), ("current", "All up to date"))
 
-    def test_downloads_to_the_hdd_first_and_accepts_a_signature_file(self):
-        update_server_manifest = update_server.manifest(self.served)
-        import hmac as h
-        sig = h.new(KEY, update_server_manifest, "sha256").hexdigest()
-        version, files = update.check_manifest(update_server_manifest, sig, KEY)
+    def test_signature_from_header_or_file(self):
+        body, headers = update.fetch(self.base + "manifest.json", 1 << 16)
+        signature = update.fetch(self.base + "manifest.json.ed25519", 512)[0].decode().strip()
+        self.assertEqual(headers[update.ED25519_HEADER], signature)
+        self.assertTrue(ed25519.verify(PUBLIC, body, bytes.fromhex(signature)))
+        self.assertEqual(headers[update.HMAC_HEADER], "")  # no legacy key given to this server
+        with self.assertRaises(urllib.error.HTTPError):
+            update.fetch(self.base + "manifest.json.sig", 256)
+        # Without the header (GitHub sends none) the detached file is used.
+        def no_headers(request, **kwargs):
+            reply = urllib.request.urlopen(request, **kwargs)
+            del reply.headers[update.ED25519_HEADER]
+            return reply
+        self.assertEqual(update.manifest(self.base, update.load_config(self.state), no_headers)[2], "ed25519")
         status = update.locked_run(self.stick, self.state, True, self.tmp / "hdd/updates")
         self.assertEqual(status["state"], "ready")
         self.assertTrue((self.tmp / "hdd/updates/v2/stage1.sh").is_file())
-        base = f"http://127.0.0.1:{self.server.server_address[1]}/"
-        data, header = update.fetch(base + "manifest.json", 1 << 16)
-        self.assertEqual(update.fetch(base + "manifest.json.sig", 256)[0].decode(), header)
 
     def test_first_updater_layout_still_served(self):
-        base = f"http://127.0.0.1:{self.server.server_address[1]}/"
-        self.assertEqual(update.fetch(base + "files/init.sh", 100)[0], b"init\n")
+        self.assertEqual(update.fetch(self.base + "files/init.sh", 100)[0], b"init\n")
         with self.assertRaises(OSError):
-            update.fetch(base + "files/../SHA256SUMS", 100)
+            update.fetch(self.base + "files/../SHA256SUMS", 100)
 
     def test_wrong_key_changes_nothing(self):
-        self.configure(bytes(32))
+        self.serve(OTHER_SEED, None)
+        self.configure()
         status = update.locked_run(self.stick, self.state, True, self.tmp / "hdd/updates")
         self.assertEqual(status["state"], "error")
         self.assertIn("wrong key", status["message"])
         self.assertIn("signature", status["detail"])
         self.assertEqual(update.current_version(self.stick), "v1")
         self.assertFalse((self.stick / "joshbox.old").exists())
+
+    def test_unsigned_changes_nothing(self):
+        self.serve(None, None)
+        self.configure()
+        status = update.run(self.stick, self.state, True)
+        self.assertEqual((status["state"], status["message"]), ("error", "The update service isn't trusted (wrong key)"))
+        self.assertEqual(update.current_version(self.stick), "v1")
+
+    def test_tampered_manifest_is_refused(self):
+        def tamper(request, **kwargs):
+            reply = urllib.request.urlopen(request, **kwargs)
+            if request.full_url.endswith("manifest.json"):
+                data = reply.read().replace(b'"v2"', b'"v9"')
+                reply.read = lambda limit=-1, data=data: data
+            return reply
+        status = update.run(self.stick, self.state, True, opener=tamper)
+        self.assertEqual(status["state"], "error")
+        self.assertIn("signature", status["detail"])
+        self.assertEqual(update.current_version(self.stick), "v1")
+
+    def test_legacy_hmac_only_in_developer_mode(self):
+        # Transition: the Pi's old shared key still works for a developer-mode box ...
+        self.serve(None, KEY)
+        self.configure(key=KEY.hex())
+        status = update.locked_run(self.stick, self.state, True, self.tmp / "hdd/updates")
+        self.assertEqual((status["state"], status["signed"]), ("ready", "hmac"))
+        # ... the wrong legacy key does not ...
+        self.configure(key=bytes(32).hex())
+        self.assertEqual(update.run(self.stick, self.state, False)["state"], "error")
+        # ... and a normal box never accepts HMAC, even with the key in its update.json.
+        (self.state / "devmode").unlink()
+        self.configure(key=KEY.hex())
+        status = update.run(self.stick, self.state, False, opener=self.github())
+        self.assertEqual((status["state"], status["message"]), ("error", "The update service isn't trusted (wrong key)"))
+
+    def test_both_signatures_prefers_ed25519(self):
+        self.serve(SEED, KEY)
+        self.configure(key=KEY.hex())
+        self.assertEqual(update.run(self.stick, self.state, False)["signed"], "ed25519")
 
     def test_bad_payload_changes_nothing(self):
         (self.served / "SHA256SUMS").write_text("0" * 64 + "  stage1.sh\n")
@@ -119,11 +223,23 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(update.current_version(self.stick), "v1")
         self.assertFalse((self.stick / "joshbox.new").exists())
 
-    def test_boot_loader_files_are_refused(self):
-        body = json.dumps({"version": "v3", "files": {
-            n: {"sha256": "0" * 64, "bytes": 1} for n in sorted(update.REQUIRED | {"config.bin"})}}).encode()
+    def test_version_txt_must_match_the_manifest(self):
+        files = {n: {"sha256": "0" * 64, "bytes": 1} for n in update.REQUIRED}
+        (self.served / "version.txt").write_text("v3\n")
+        sums = (self.served / "SHA256SUMS").read_text()
+        entries = {p.name: {"sha256": hashlib.sha256(p.read_bytes()).hexdigest(), "bytes": p.stat().st_size}
+                   for p in self.served.iterdir()}
+        self.assertTrue(files and sums)
         with self.assertRaises(update.UpdateError):
-            update.check_manifest(body, __import__("hmac").new(KEY, body, "sha256").hexdigest(), KEY)
+            update.verify(self.served, entries, "v2")
+        update.verify(self.served, entries, "v3")
+
+    def test_boot_loader_files_are_refused(self):
+        for bad in ("config.bin", "manifest.json.ed25519", "x.sig"):
+            body = json.dumps({"version": "v3", "files": {
+                n: {"sha256": "0" * 64, "bytes": 1} for n in sorted(update.REQUIRED | {bad})}}).encode()
+            with self.subTest(bad=bad), self.assertRaises(update.UpdateError):
+                update.check_manifest(body)
         (self.served / "config.bin").write_bytes(b"x")
         self.assertNotIn("config.bin", json.loads(update_server.manifest(self.served))["files"])
 
@@ -132,9 +248,82 @@ class UpdateTest(unittest.TestCase):
         update.run(self.stick, self.state, False)
         self.assertEqual(update.current_version(self.stick), "v1")
 
-    def test_off_without_config(self):
-        (self.state / "update.json").unlink()
-        self.assertEqual(update.run(self.stick, self.state, False)["state"], "off")
+
+class VersionTest(unittest.TestCase):
+    def test_semver_order(self):
+        ordered = ["0.1.0-rc.1", "0.1.0-rc.2", "0.1.0-rc.10", "0.1.0", "0.1.1", "0.2.0", "0.10.0", "1.0.0-alpha",
+                   "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0", "v1.0.1"]
+        keys = [update.release_version(v) for v in ordered]
+        self.assertNotIn(None, keys)
+        self.assertEqual(keys, sorted(keys))
+        self.assertEqual(len(set(keys)), len(keys))
+
+    def test_not_releases(self):
+        for text in ("", "v2", "1.0", "2026-12-15 10:00 abc123+", "1.0.0-", "01.0.0", "1.0.0+build",
+                     "1.0.0-rc..1", "1.0.0 ", "1.0.0\n1.0.1"):
+            if text == "1.0.0 ":  # surrounding space is tolerated (read from a file)
+                self.assertIsNotNone(update.release_version(text))
+                continue
+            self.assertIsNone(update.release_version(text), text)
+
+
+class DowngradeTest(ServedUpdate):
+    served_version = "1.1.0"
+    installed_version = "1.2.0"
+
+    def setUp(self):
+        super().setUp()
+        (self.state / "devmode").unlink()  # a normal box, pinned to "GitHub" (the local server)
+
+    def offer(self, version):
+        import shutil
+        shutil.rmtree(self.served)
+        payload(self.served, version, b"new")
+
+    def test_older_or_equal_release_is_not_installed(self):
+        requests = []
+
+        def opener(request, **kwargs):
+            requests.append(request.full_url)
+            return self.github()(request, **kwargs)
+        for version in ("1.1.0", "1.2.0-rc.3", "0.9.9"):
+            self.offer(version)
+            status = update.run(self.stick, self.state, True, opener=opener, running="1.2.0")
+            self.assertEqual(status["state"], "current", version)
+            self.assertIn("not newer than 1.2.0", status["detail"])
+        self.assertTrue(all("manifest" in url for url in requests), requests)  # nothing downloaded
+        self.assertEqual(update.current_version(self.stick), "1.2.0")
+        self.assertFalse((self.stick / "joshbox.old").exists())
+
+    def test_running_version_counts_too(self):
+        self.offer("1.2.5")
+        status = update.run(self.stick, self.state, False, opener=self.github(), running="1.3.0")
+        self.assertEqual(status["state"], "current")
+
+    def test_newer_release_installs(self):
+        self.offer("1.2.1-rc.1")
+        status = update.run(self.stick, self.state, True, self.tmp / "hdd", opener=self.github(), running="1.2.0")
+        self.assertEqual(status["state"], "ready", status)
+        self.assertEqual(update.current_version(self.stick), "1.2.1-rc.1")
+
+    def test_a_developer_build_takes_any_release(self):
+        (self.stick / "joshbox/version.txt").write_text("2026-12-15 10:00 abc123+\n")
+        self.offer("0.1.0")
+        status = update.run(self.stick, self.state, False, opener=self.github(), running="")
+        self.assertEqual(status["state"], "available")
+
+    def test_a_normal_box_refuses_a_non_release_version(self):
+        self.offer("2026-12-15 10:00 abc123+")
+        status = update.run(self.stick, self.state, True, opener=self.github(), running="1.2.0")
+        self.assertEqual((status["state"], status["message"]),
+                         ("error", "The update service offered something that isn't a release"))
+
+    def test_developer_mode_may_downgrade(self):
+        (self.state / "devmode").write_text("test")
+        self.configure()
+        status = update.run(self.stick, self.state, True, self.tmp / "hdd", running="1.2.0")
+        self.assertEqual(status["state"], "ready")
+        self.assertEqual(update.current_version(self.stick), "1.1.0")
 
 
 class UpdaterTest(unittest.TestCase):
@@ -143,10 +332,12 @@ class UpdaterTest(unittest.TestCase):
             stick, state = Path(tmp) / "stick", Path(tmp) / "state"
             (stick / "joshbox").mkdir(parents=True)
             state.mkdir()
-            (state / "update.json").write_text("{}")
             (state / "update-status.json").write_text(json.dumps(
                 {"state": "ready", "available": "v2", "message": "Update to version v2: restart JoshBox"}))
             updater = Updater(state, "update.py", stick=stick)
+            patcher = built_in(PUBLIC)
+            patcher.start()
+            self.addCleanup(patcher.stop)
             updater.running_version = lambda: "v1"
             self.assertEqual(updater.label(), "Update to version v2: restart JoshBox")
             updater.running_version = lambda: "v2"
@@ -170,8 +361,13 @@ class UpdaterTest(unittest.TestCase):
 
             updater = Updater(state, "update.py", stick=stick, download=Path(tmp) / "hdd/updates",
                               clock=lambda: now[0], popen=Process)
-            self.assertFalse(updater.enabled())
-            (state / "update.json").write_text("{}")
+            with built_in():
+                self.assertFalse(updater.enabled())  # a build without a release key
+                self.assertEqual(updater.label(), "Off (no release key in this build)")
+            patcher = built_in(PUBLIC)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+            self.assertTrue(updater.enabled())  # no update.json needed
             self.assertFalse(updater.tick(idle=False))
             self.assertEqual(runs, [])  # busy: no check
             updater.tick(idle=True)
@@ -213,14 +409,40 @@ class ControlTest(unittest.TestCase):
                 test.started.append(action)
                 return True
 
+        patcher = built_in(PUBLIC)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.updater = FakeUpdater(self.state, "update.py", stick=self.tmp)
         self.control = Control(self.updater, self.state,
                                restarter=lambda state, why: self.restarts.append(why), clock=lambda: 1000.0)
 
-    def signed(self, action, nonce="n1", when=1000.0, key=KEY):
-        import hmac
+    def signed(self, action, nonce="n1", when=1000.0, key=None):
         body = json.dumps({"action": action, "time": when, "nonce": nonce}).encode()
-        return body, hmac.new(key, body, "sha256").hexdigest()
+        return body, hmac.new(key or self.control.key(), body, "sha256").hexdigest()
+
+    def test_each_box_makes_its_own_control_key_once(self):
+        from desktop_update import Control, control_key, spaced
+        path = self.state / "control-key"
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)  # made when the server started
+        key = self.control.key()
+        self.assertEqual(len(key), 16)
+        self.assertNotEqual(key, KEY[:16])
+        self.assertEqual(Control(self.updater, self.state).key(), key)  # kept across restarts
+        self.assertEqual(control_key(self.state), key)
+        self.assertEqual(spaced(key).replace(" ", ""), key.hex())
+        self.assertEqual(len(spaced(key).split()), 8)
+        other = self.tmp / "other"
+        other.mkdir()
+        self.assertNotEqual(control_key(other), key)  # another box, another key
+        self.assertIsNone(control_key(self.tmp / "missing"))  # no state folder: no key, no crash
+        self.assertIsNone(control_key(self.tmp / "nothing", create=False))
+        # The old shared update key no longer opens /control/api.
+        self.assertEqual(self.control.api(*self.signed("status", "old", key=KEY))[0], 403)
+
+    def test_control_key_is_never_served(self):
+        key = self.control.key().hex()
+        self.assertNotIn(key, self.control.page())
+        self.assertNotIn(key, json.dumps(self.control.api(*self.signed("status"))[1]))
 
     def test_signed_api_allows_only_the_listed_actions(self):
         status, answer = self.control.api(*self.signed("install"))

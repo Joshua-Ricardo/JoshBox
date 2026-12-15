@@ -30,6 +30,8 @@ SOURCE_FILES.update({
     "pvr/hdd.py": ROOT / "pvr/hdd.py",  # init.sh's HDD layout check, before the desktop
     "pvr/xmltv.py": ROOT / "pvr/xmltv.py",
     "pvr/update.py": ROOT / "pvr/update.py",
+    "pvr/ed25519.py": ROOT / "pvr/ed25519.py",
+    "pvr/release_keys.py": ROOT / "pvr/release_keys.py",
     "supervise.py": ROOT / "vendor-userspace/runtime/supervise.py",
     "arm/fetch-surface": ROOT / "build/desktop/surface/surface",
     "arm/jb-cec": ROOT / "build/desktop/surface/jb-cec",

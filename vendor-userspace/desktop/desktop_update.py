@@ -1,13 +1,20 @@
 """Software update and restart, from the TV (Settings) and http://joshbox.local/control.
 
-Owner decisions 2026-12-10: updates come from the Pi on the home network (pvr/update.py,
-tools/update_server.py); the box checks when idle and asks on the TV before installing;
+Updates come only from this project's GitHub releases, signed with Ed25519 (owner decision
+2026-12-15; pvr/update.py). The box checks when idle and asks on the TV before installing;
 Restart is in Settings and on the web page. Nothing runs between update checks (pvr/update.py
-is a short-lived process), so idle RAM is unchanged.
+is a short-lived process), so idle RAM is unchanged. A local update server on the Pi
+(tools/update_server.py) is for developer mode only.
 
 Restarting is refused while a recording runs or one starts within 10 minutes. The web page
-uses a per-start form token (another site cannot press its buttons); tools/deploy.py on the
-Pi uses /control/api, signed with the update key and only for check, install and restart.
+uses a per-start form token (another site cannot press its buttons); tools/deploy.py uses
+/control/api, signed (HMAC-SHA256) with this box's own control key, and only for status,
+check, install and restart.
+
+The control key is made on the box the first time the share server starts (random, 128 bits,
+<state>/control-key, mode 600) and never leaves it over the network. The developer reads it
+off the TV: System tab, shown only in developer mode (or once over the serial console). Each
+box has its own, so knowing one box's key gives nothing on another.
 """
 import hashlib
 import hmac
@@ -25,13 +32,47 @@ import urllib.parse
 
 import devmode
 import desktop_web
-from pvr.update import RELEASE_REPO
+from pvr.update import load_config
 
 IDLE_AFTER = 600.0  # no key pressed for this long, nothing playing or recording
 CHECK_EVERY = 6 * 3600.0
 RECORDING_MARGIN = 600
 API_WINDOW = 300  # signed requests must be this fresh (seconds)
 ACTIONS = ("check", "install", "restart")
+CONTROL_KEY = "control-key"
+
+
+def control_key(state_dir, create=True):
+    """This box's /control/api key (16 random bytes, kept as hex in <state>/control-key,
+    mode 600), made the first time it is needed. None when it can't be read or made."""
+    path = Path(state_dir) / CONTROL_KEY
+    for _ in range(2):
+        try:
+            key = bytes.fromhex(path.read_text().strip())
+            return key if len(key) >= 16 else None
+        except FileNotFoundError:
+            if not create:
+                return None
+        except (OSError, ValueError):
+            return None
+        try:  # O_EXCL: the desktop and the share server may both get here first
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            continue
+        except OSError:
+            return None
+        with os.fdopen(descriptor, "w") as out:
+            out.write(secrets.token_hex(16) + "\n")
+            out.flush()
+            os.fsync(out.fileno())
+        print("JOSHBOX_CONTROL_KEY created", flush=True)
+    return None
+
+
+def spaced(key):
+    """The key as the TV shows it: groups of four hex digits."""
+    text = key.hex()
+    return " ".join(text[i:i + 4] for i in range(0, len(text), 4))
 
 
 def busy_reason(state_dir, now=None, margin=RECORDING_MARGIN):
@@ -135,7 +176,8 @@ class Updater:
         self.last_check = None
 
     def enabled(self):
-        return (self.state_dir / "update.json").is_file() and (self.stick / "joshbox").is_dir()
+        """A stick payload to update, and a key to check releases with (built in)."""
+        return (self.stick / "joshbox").is_dir() and load_config(self.state_dir) is not None
 
     def status(self):
         try:
@@ -146,7 +188,7 @@ class Updater:
 
     def label(self):
         if not self.enabled():
-            return "Off (no update.json)"
+            return "Off (no release key in this build)"
         if self.running():
             return "Installing…" if self.action == "install" else "Checking…"
         status = self.status()
@@ -200,14 +242,19 @@ class Updater:
 
 
 def set_source(state_dir, url):
-    """Point updates at another server (the signature key stays the same)."""
+    """Developer mode: point updates at another server. The trusted keys stay the same (the
+    built-in release keys, plus any "public_key" already in update.json)."""
     parts = urllib.parse.urlsplit(url.strip())
     if parts.scheme not in ("http", "https") or not parts.hostname or len(url) > 200:
         return False
     path = Path(state_dir) / "update.json"
     try:
         config = json.loads(path.read_text())
+    except FileNotFoundError:
+        config = {}
     except (OSError, ValueError):
+        return False
+    if not isinstance(config, dict):
         return False
     config.update(url=url.strip(), source="url")
     temporary = path.with_name("update.json.new")
@@ -224,23 +271,17 @@ class Control:
         self.restarter, self.clock = restarter, clock
         self.token = secrets.token_hex(16)
         self.seen = {}  # nonce -> time, against replays
+        control_key(self.state_dir)  # made at the first start, so it is ready to read on the TV
 
     def key(self):
-        try:
-            return bytes.fromhex(json.loads((self.state_dir / "update.json").read_text())["key"])
-        except (OSError, ValueError, KeyError, TypeError):
-            return None
+        return control_key(self.state_dir)
 
     def summary(self):
         status = self.updater.status()
         dev = devmode.enabled(self.state_dir)
-        if dev:
-            try:
-                source = json.loads((self.state_dir / "update.json").read_text()).get("url", "")
-            except (OSError, ValueError, AttributeError):
-                source = ""
-        else:
-            source = "GitHub " + RELEASE_REPO  # hardcoded on a normal box; cannot be changed
+        # A normal box: always this project's GitHub releases (hardcoded; cannot be changed).
+        config = load_config(self.state_dir)
+        source = config["source"] if config else ""
         return {"installed": (Path(self.updater.stick) / "joshbox/version.txt").read_text().strip()
                 if (Path(self.updater.stick) / "joshbox/version.txt").is_file() else "",
                 "update": status, "running": self.updater.running() and self.updater.action,
@@ -285,10 +326,10 @@ class Control:
         return (200 if ok else 409), message
 
     def api(self, body, signature):
-        """{"action", "time", "nonce"} signed with the update key (HMAC-SHA256 hex)."""
+        """{"action", "time", "nonce"} signed with this box's control key (HMAC-SHA256 hex)."""
         key = self.key()
         if key is None:
-            return 404, {"error": "updates are off"}
+            return 404, {"error": "no control key on this box"}
         expected = hmac.new(key, body, hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expected, (signature or "").strip().lower()):
             return 403, {"error": "bad signature"}
@@ -315,7 +356,7 @@ class Control:
         dev = info["dev"]
         rows = [("Installed", info["installed"] or "unknown"),
                 ("Update", update.get("message", "Not checked yet")),
-                ("Update source", info["source"] or "not set (updates off)"),
+                ("Update source", info["source"] or "none (updates off)"),
                 ("Restart", f"not now: {info['busy']}" if info["busy"] else "allowed"),
                 ("Developer mode", "on" if dev else "off")]
         button = lambda action, label, extra="": (
