@@ -397,7 +397,7 @@ def playback_key(status):
 
 
 def run(menu, playback, renderer, panels=None, live=None, remote=None, state_dir=None,
-        share_enabled=False, updater=None):
+        share_enabled=False, updater=None, missed=None):
     listener = None
     remote = remote if remote is not None else Remote(None)
     os.environ["PLAYER_VOLUME_KEYS"] = remote.volume_keys()
@@ -1124,7 +1124,8 @@ def main():
     signal.signal(signal.SIGTERM, finish)
     indexer.start()
     try:
-        run(menu, playback, Surface(), panels, live, remote, state_dir, args.share, updater)
+        run(menu, playback, Surface(), panels, live, remote, state_dir, args.share, updater,
+            missed=missed)
     finally:
         indexer.close()
         if monitor is not None:

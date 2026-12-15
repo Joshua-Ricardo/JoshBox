@@ -133,7 +133,12 @@ class KeygenTest(unittest.TestCase):
         self.temp = Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, self.temp)
         self.keys_file = self.temp / "release_keys.py"
-        self.keys_file.write_text((ROOT / "pvr/release_keys.py").read_text())
+        # The real file with its keys taken out: these tests start from an empty tuple.
+        text = (ROOT / "pvr/release_keys.py").read_text()
+        head, _, tail = text.partition("RELEASE_PUBLIC_KEYS = (")
+        lines = tail.partition("\n)")[0].splitlines()
+        kept = [line for line in lines if not line.strip().startswith('"')]
+        self.keys_file.write_text(head + "RELEASE_PUBLIC_KEYS = (" + "\n".join(kept) + "\n)\n")
 
     def test_keygen_writes_a_private_file_and_adds_the_public_key(self):
         path = self.temp / "private/release-ed25519.key"
