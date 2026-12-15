@@ -20,7 +20,7 @@ SOURCE_FILES = {
     name: DESKTOP / name
     for name in ("native.py", "desktop_media.py", "desktop_playback.py", "desktop_services.py", "desktop_stock.py", "desktop_live.py", "desktop_ui.py", "dvr_done.py", "serve.py",
                  "desktop_index.py", "desktop_dvr.py", "desktop_timeshift.py", "desktop_remote.py", "desktop_update.py", "desktop_cec.py", "desktop_upload.py", "upload_convert.py", "desktop_news.py", "whats_new.txt", "splash.py",
-                 "share_server.py", "desktop_font.py", "desktop_guide.py", "devmode.py", "desktop_web.py")
+                 "share_server.py", "desktop_font.py", "desktop_guide.py", "devmode.py", "desktop_web.py", "desktop_report.py")
 }
 SOURCE_FILES.update({
     "pvr/tvheadend.py": ROOT / "pvr/tvheadend.py",
