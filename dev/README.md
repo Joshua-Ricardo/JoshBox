@@ -26,6 +26,24 @@ python3 tools/make_snapshots.py                # regenerate the screen gallery
 The payload build needs some artifacts under `build/` (the ARM renderer, the tuner manager and
 NAV indexer). Tests that need those are skipped/fail cleanly without them.
 
+### Building the ARM pieces
+
+On a Debian 13 arm64 host (e.g. a Raspberry Pi), nothing installed system-wide:
+
+```
+sh tools/fetch_toolchain.sh                    # pinned cross gcc + armhf sysroot into build/
+sh vendor-userspace/desktop/build-surface.sh   # renderer + CEC helper -> build/desktop/surface/
+sh vendor-userspace/desktop/build-fetch-pat.sh # -> build/desktop/fetch-pat/
+sh vendor-userspace/remote/build.sh            # remote input -> build/remote-demo/nx-remote
+python3 tools/build_font_atlas.py build/desktop/jbfont.bin
+sh tools/build_ffmpeg.sh                       # upload repackager (needs the FFmpeg tarball)
+sh tools/build_tvh_lean.sh build/tvh-lean      # lean Tvheadend (directory must be new)
+```
+
+The vendor runtime inputs (`build/remote-menu/transfer/`: `phoenix-player`, `debugfs.tar`,
+`runtime.SHA256SUMS` and the test clips `tools/build_launch_payload.py` copies; `private/`: the
+Phoenix tuner manager and NAV indexer) are not in this repository; see `RELEASING.md`.
+
 ### Renaming the box
 
 The box name (on-screen name and `<host>.local`) is a build-time define, not a runtime

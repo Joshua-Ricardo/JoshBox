@@ -68,7 +68,7 @@ on the same network picks it up straight away.
 
 - Build the USB payload: `tools/build_usb_payload.py`. Build the in-RAM bundle:
   `tools/build_ram_bundle.py`. These need build artifacts under `build/` (not in this repo;
-  see the build docs).
+  see [Building the ARM pieces](dev/README.md#building-the-arm-pieces)).
 - Deploy to a box on the same network: `tools/deploy.py push --restart`.
 
 ## Contributing
