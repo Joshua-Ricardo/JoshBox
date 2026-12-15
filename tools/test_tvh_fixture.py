@@ -207,7 +207,7 @@ def main():
     parser.add_argument("--timer-contention", action="store_true",
                         help="schedule a lower-priority timer that overlaps a busy input")
     parser.add_argument("--timeshift", action="store_true", help="exercise HTSP pause and rewind")
-    parser.add_argument("--arm-runtime", type=Path, help="extracted Alpine ARMv7 root")
+    parser.add_argument("--arm-runtime", type=Path, help="extracted ARMv7 Tvheadend root (tools/build_tvh_lean.sh)")
     parser.add_argument("--qemu-arm", type=Path, default=Path("build/host/usr/bin/qemu-arm"))
     args = parser.parse_args()
     root = args.runtime.resolve()

@@ -68,7 +68,7 @@ def all_candidates(max_seed: int = 1_000_000):
     yield from likely_addresses(max_seed)
 
 
-# Reference values (cross-checked against tools/measure_factory_candidates.c): a mismatch
+# Reference values (cross-checked against a C implementation of the same generator): a mismatch
 # means the generator drifted from glibc's.
 _REFERENCE = {0: "10.129.144.179", 1: "10.129.144.179", 2: "10.226.67.98",
               3: "10.134.107.90", 4: "10.195.249.32", 5: "10.155.39.232"}
