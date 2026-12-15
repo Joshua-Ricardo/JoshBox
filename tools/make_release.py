@@ -67,6 +67,16 @@ def build_payload(out, version, name):
         sys.exit(f"payload is incomplete, missing: {', '.join(sorted(missing))}")
 
 
+def load_key(path):
+    """The HMAC key as raw bytes. The key file holds hex text, exactly like the "key" field of
+    the box's update.json, which pvr/update.py decodes with bytes.fromhex(); signing with the
+    hex text itself would produce signatures no box accepts."""
+    key = bytes.fromhex(Path(path).read_text().strip())
+    if len(key) < 16:
+        raise ValueError("key is shorter than 16 bytes (the box refuses it)")
+    return key
+
+
 def write_manifest(payload, out, version, key):
     files = {}
     for path in sorted(payload.iterdir()):
@@ -110,7 +120,10 @@ def main():
     key_path = args.key or artifacts / "private/update-key"
     if not key_path.is_file():
         sys.exit(f"no signing key at {key_path} (keep it private; never commit it)")
-    key = key_path.read_bytes().strip()
+    try:
+        key = load_key(key_path)
+    except ValueError as exc:
+        sys.exit(f"bad signing key at {key_path}: {exc}")
 
     dirty = git("status", "--porcelain", "--untracked-files=no")
     if dirty:
