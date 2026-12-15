@@ -106,6 +106,7 @@ class ReconcilerTest(unittest.TestCase):
         self.assertEqual(summary["errors"], [])
         self.assertEqual(len(api.networks), 1)
         self.assertEqual(api.networks[0]["max_streams"], 3)
+        self.assertEqual(api.networks[0]["max_timeout"], 30)  # not Tvheadend's 5 s floor
         self.assertEqual(sorted(m["iptv_url"] for m in api.muxes), [
             "http://127.0.0.1:9990/mux/177500000/7", "http://127.0.0.1:9990/mux/226500000/7"])
         self.assertEqual({c["name"]: c["number"] for c in api.channels},
@@ -142,12 +143,13 @@ class ReconcilerTest(unittest.TestCase):
         self.reconcile(api, [])
         old = api.networks[0]
         old["networkname"], old["max_streams"] = "FetchLinux DVB-T", 2
+        del old["max_timeout"]  # made through the API by FetchLinux: Tvheadend used 5 s
         muxes = len(api.muxes)
         api.calls.clear()
         self.assertEqual(self.reconcile(api, [])["errors"], [])
         self.assertNotIn("mpegts/network/create", api.calls)
-        self.assertEqual([(n["uuid"], n["networkname"], n["max_streams"]) for n in api.networks],
-                         [(old["uuid"], "JoshBox DVB-T", 3)])
+        self.assertEqual([(n["uuid"], n["networkname"], n["max_streams"], n["max_timeout"])
+                          for n in api.networks], [(old["uuid"], "JoshBox DVB-T", 3, 30)])
         self.assertEqual(len(api.muxes), muxes)
 
     def test_empty_duplicate_network_is_removed(self):

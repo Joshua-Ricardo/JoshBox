@@ -26,6 +26,13 @@ NETWORK = "JoshBox DVB-T"
 # network, muxes and channels, renamed, instead of gaining a second, empty network.
 OLD_NETWORKS = ("FetchLinux DVB-T",)
 MAX_STREAMS = 3  # tuners 1-3; tuner 4 is the desktop's live tuner
+# Seconds Tvheadend waits for a mux's first tables (scan) or stream data. Its "15" default
+# for IPTV networks is only shown in the web UI's create form (src/prop.c); a network
+# created through the API keeps in_max_timeout 0, which mpegts_input_grace raises to 5 s.
+# 5 s is too short for the tuner manager to allocate a tuner, lock DVB-T and start the
+# stream: muxes with signal (CH40 carries the broadcast clock) failed "scan no data" 5 s
+# after tuning (owner's box, 2026-12-12 and 2026-12-15).
+MAX_TIMEOUT = 30
 OWNER = "joshbox:"
 PATHNAME = "$t/$t - %F %R$n.$x"
 DEDUP = {"all": 0, "episode": 1, "subtitle": 2, "daily": 5, "unique": 14}
@@ -271,7 +278,8 @@ class Reconciler:
                  if row.get("networkname") in names and isinstance(row.get("uuid"), str)]
         if not found:
             self.api("mpegts/network/create", **{"class": "iptv_network"},
-                     conf={"networkname": NETWORK, "max_streams": MAX_STREAMS, "skipinitscan": False})
+                     conf={"networkname": NETWORK, "max_streams": MAX_STREAMS,
+                           "max_timeout": MAX_TIMEOUT, "skipinitscan": False})
             for row in self.grid("mpegts/network/grid"):
                 if row.get("networkname") == NETWORK:
                     return row["uuid"]
@@ -290,6 +298,8 @@ class Reconciler:
             print(f"RECORDER_NETWORK renamed {keep['networkname']!r} to {NETWORK!r}", flush=True)
         if keep.get("max_streams") != MAX_STREAMS:
             node["max_streams"] = MAX_STREAMS
+        if keep.get("max_timeout") != MAX_TIMEOUT:
+            node["max_timeout"] = MAX_TIMEOUT
         if node:
             self.api("idnode/save", node=dict(node, uuid=keep["uuid"]))
         return keep["uuid"]
