@@ -464,6 +464,15 @@ def handler(share, diagnostics=None, control=None, uploads=None):
             if self.command != "HEAD":
                 self.wfile.write(body)
 
+        def content_length(self):
+            """The request's Content-Length (0 when absent), or None when it is malformed;
+            the body is then unread, so the connection is closed after the answer."""
+            text = (self.headers.get("Content-Length") or "0").strip()
+            if not re.fullmatch(r"\d{1,12}", text):
+                self.close_connection = True
+                return None
+            return int(text)
+
         def gate(self):
             if not allowed_client(self.client_address[0]):
                 self.send(403, "Only devices on the home network can use this server.\n")
@@ -577,7 +586,9 @@ def handler(share, diagnostics=None, control=None, uploads=None):
                 return self.send(403, "Only devices on the home network can use this server.\n")
             if control is None:
                 return self.send(404, "Not found\n")
-            length = int(self.headers.get("Content-Length") or 0)
+            length = self.content_length()
+            if length is None:
+                return self.send(400, "Bad request\n")
             if not 0 <= length <= 4096:
                 return self.send(413, "Bad request\n")
             body = self.rfile.read(length)
@@ -621,7 +632,9 @@ def handler(share, diagnostics=None, control=None, uploads=None):
                 return self.control_post(path)
             if not self.gate():
                 return
-            length = int(self.headers.get("Content-Length") or 0)
+            length = self.content_length()
+            if length is None:
+                return self.send(400, "Bad request\n")
             if not 0 < length <= MAX_BODY:
                 return self.send(413 if length else 411, "Bad request\n")
             body = self.rfile.read(length)

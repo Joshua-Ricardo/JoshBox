@@ -4,6 +4,7 @@ import gzip
 import http.client
 import json
 from pathlib import Path
+import socket
 import sys
 import tempfile
 import time
@@ -187,6 +188,37 @@ class ShareTest(unittest.TestCase):
         data = response.read()
         connection.close()
         return response, data
+
+    def raw(self, port, request):
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
+            connection.sendall(request)
+            data = b""
+            while chunk := connection.recv(4096):
+                data += chunk
+        return data
+
+    def test_malformed_content_length_is_a_bad_request(self):
+        class StubControl:
+            def browser(self, action, body):
+                raise AssertionError("must not be reached")
+
+            def page(self, message=""):
+                return message
+
+        control = share_server.ThreadingHTTPServer(
+            ("127.0.0.1", 0), share_server.handler(self.share, control=StubControl()))
+        threading.Thread(target=control.serve_forever, daemon=True).start()
+        self.addCleanup(control.server_close)
+        self.addCleanup(control.shutdown)
+        for port, path in ((self.share.port, "/dlna/control/ContentDirectory"),
+                           (control.server_address[1], "/control/check")):
+            for value in (b"abc", b"-5", b"1e3", b"12 34"):
+                with self.subTest(path=path, value=value):
+                    reply = self.raw(port, b"POST " + path.encode() + b" HTTP/1.1\r\nHost: x\r\n"
+                                     b"Content-Length: " + value + b"\r\n\r\n")
+                    self.assertTrue(reply.startswith(b"HTTP/1.1 400 "), reply[:60])
+        # The server is still healthy afterwards.
+        self.assertEqual(self.request("GET", "/")[0].status, 200)
 
     def test_page_and_playlist(self):
         response, page = self.request("GET", "/")
