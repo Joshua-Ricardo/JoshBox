@@ -79,7 +79,7 @@ python3 tools/build_font_atlas.py build/desktop/jbfont.bin
 python3 -m unittest discover -s tests -v
 ```
 
-220 tests; 4 skip without local artifacts (`launch payload not built`, `local artifacts`,
+About 220 tests; 4 skip without local artifacts (`launch payload not built`, `local artifacts`,
 `local sources`, `local stock sample`). CI (`.github/workflows/ci.yml`, Python 3.13) runs these
 two steps on every push to `main` and every PR.
 
