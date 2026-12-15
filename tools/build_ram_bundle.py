@@ -27,6 +27,7 @@ SOURCE_FILES.update({
     "pvr/dvb.py": ROOT / "pvr/dvb.py",
     "pvr/recorder.py": ROOT / "pvr/recorder.py",
     "pvr/settings.py": ROOT / "pvr/settings.py",
+    "pvr/hdd.py": ROOT / "pvr/hdd.py",  # init.sh's HDD layout check, before the desktop
     "pvr/xmltv.py": ROOT / "pvr/xmltv.py",
     "pvr/update.py": ROOT / "pvr/update.py",
     "supervise.py": ROOT / "vendor-userspace/runtime/supervise.py",

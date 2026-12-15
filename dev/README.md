@@ -48,8 +48,11 @@ How the pieces fit, how to build and test, how to run a build on a box. Releases
 5. **Services** (`supervise.py`): `tvheadend` (lean build), `recorder` (`pvr/recorder.py`),
    `native-desktop` (`native.py` driving `fetch-surface`, `nx-remote`, `phoenix-player`), `share`
    (`share_server.py`: web pages, DLNA, uploads, `/control`, OTA via `pvr/update.py`).
-6. **HDD** (`/dev/sda1`, XFS, at `/tmp/fetch-tuner/media/hdd`): read-write only if it matches the
-   disk identity pinned in `init.sh.in`, else read-only. JoshBox writes only under `/JoshBox/`:
+6. **HDD** (`/dev/sda1`, XFS, at `/tmp/fetch-tuner/media/hdd`): read-write if it has the stock Fetch
+   layout, whatever its size (`pvr/hdd.py`: SATA `sda`, one partition filling it, XFS, the stock
+   `PVR/` folder; checked read-only first). Anything else is not mounted read-write and the TV
+   says "Disk not recognised — recordings kept in memory". Stock recordings are kept and the
+   disk is never formatted or partitioned. JoshBox writes only under `/JoshBox/`:
    `recordings/`, `tvheadend/`, `timeshift/`, `state/` (settings, `update.json`, `devmode`;
    copied once from the stick's `joshbox-state/`), `logs/`, `updates/`, `uploads/`, `tools/`.
    Without a writable HDD, state lives on the stick, then in RAM.

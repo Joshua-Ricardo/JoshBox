@@ -396,12 +396,12 @@ class GateTest(unittest.TestCase):
         self.assertFalse(supervise.storage_mounts_allowed(other, hdd=True, hdd_rw=True))
 
     def test_init_writes_hdd_by_default_with_readonly_opt_out(self):
-        # Owner decision 2026-12-09: the identified internal disk is writable by default.
+        # Owner decisions 2026-12-09 and 2026-12-15: a stock-layout internal disk is
+        # writable by default (tests/test_hdd.py runs the step itself).
         script = (ROOT / "vendor-userspace/usb/init.sh.in").read_text()
-        self.assertIn('[ "$approved" = "sda 1953525168 sda1 1 1953520064" ]', script)
-        self.assertIn('approved="sda 1953525168 sda1 1 1953520064"', script)
+        self.assertIn('[ "$approved" = stock ] && [ "$known" = yes ] && mkdir', script)
         self.assertIn("hdd-readonly ] && approved=readonly", script)
-        self.assertIn("identity && mkdir", script)
+        self.assertNotIn("1953525168", script)
         self.assertIn("rw,noatime,nodev,nosuid,noexec", script)
         self.assertIn("mode=ram", script)
         self.assertLess(script.index("step state"), script.index("step hdd"))

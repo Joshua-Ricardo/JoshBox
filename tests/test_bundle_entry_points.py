@@ -16,7 +16,7 @@ import build_ram_bundle  # noqa: E402
 
 # Started by init.sh, supervise.py, the desktop (update.py) and Tvheadend (dvr_done.py).
 ENTRY_POINTS = ("supervise.py", "native.py", "share_server.py", "upload_convert.py", "splash.py", "pvr/recorder.py",
-                "pvr/update.py")
+                "pvr/update.py", "pvr/hdd.py")
 
 
 class BundleEntryPointTest(unittest.TestCase):

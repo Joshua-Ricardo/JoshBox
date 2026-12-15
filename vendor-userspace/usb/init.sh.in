@@ -127,25 +127,39 @@ echo "JOSHBOX_NETWORK $net"
 step hdd
 # Owner decision 2026-12-09: JoshBox writes to the internal HDD (recordings, live pause
 # buffer, Tvheadend config and guide database) to keep RAM free (docs/RECORDING_SPEC.md).
-# Only the known internal disk is mounted read-write, and JoshBox writes only under
-# /JoshBox/. An empty joshbox-state/hdd-readonly on the stick restores the read-only mount.
+# Owner decision 2026-12-15: any disk with the stock Fetch layout counts, whatever its
+# size (pvr/hdd.py: SATA sda, one partition filling it, XFS, the stock PVR/ folder), so
+# gift boxes work too. JoshBox writes only under /JoshBox/, keeps the stock recordings and
+# never formats or partitions. The layout is checked read-only first (sysfs, superblock,
+# then a ro,norecovery mount that is removed again); anything else stays unmounted and
+# recordings go to RAM, which the TV says on screen (/tmp/joshbox-hdd.json). An empty
+# joshbox-state/hdd-readonly on the stick restores the read-only mount.
 h="$t/media/hdd"
 mode=ram
-identity() {
-  [ "$(cat /sys/class/block/sda/size 2>/dev/null)" = 1953525168 ] &&
-  [ "$(cat /sys/class/block/sda1/start)" = 1 ] &&
-  [ "$(cat /sys/class/block/sda1/size)" = 1953520064 ] &&
-  readlink -f /sys/class/block/sda/device | grep -q sata
+hdd() { python3 -I "$app/pvr/hdd.py" "$@"; }
+hstate=unrecognised
+why=""
+stock_layout() {
+  why=$(hdd check 2>&1) || { case "$why" in missing:*) hstate=missing ;; esac; return 1; }
+  p="$t/media/hdd-probe"
+  mkdir -p "$p" && mount -t xfs -o ro,norecovery,nodev,nosuid,noexec /dev/sda1 "$p" ||
+    { why="unrecognised: sda1 does not mount as XFS"; return 1; }
+  r=0; why=$(hdd markers "$p" 2>&1) || r=1
+  umount "$p" || { why="unrecognised: probe mount stuck"; return 1; }
+  return $r
 }
-approved="sda 1953525168 sda1 1 1953520064"
+known=no
+if stock_layout; then known=yes; fi
+echo "JOSHBOX_HDD_LAYOUT $why"
+approved=stock
 [ -e /mnt/fl-state/joshbox-state/hdd-readonly ] && approved=readonly
-if [ "$approved" = "sda 1953525168 sda1 1 1953520064" ] && identity && mkdir -p "$h" &&
+if [ "$approved" = stock ] && [ "$known" = yes ] && mkdir -p "$h" &&
    mount -t xfs -o rw,noatime,nodev,nosuid,noexec /dev/sda1 "$h" &&
    { if [ -d "$h/FetchLinux" ] && [ ! -d "$h/JoshBox" ]; then
        mv "$h/FetchLinux" "$h/JoshBox" && echo JOSHBOX_HDD_MIGRATED; fi; true; } &&
    mkdir -p "$h/JoshBox/recordings" "$h/JoshBox/tvheadend" "$h/JoshBox/timeshift"; then
   rm -f "$h/JoshBox/timeshift/"live*.ts "$h/JoshBox/timeshift/"live*.nav
-  mode=hdd; echo JOSHBOX_HDD_WRITABLE
+  mode=hdd; hstate=writable; echo JOSHBOX_HDD_WRITABLE
   # Owner, 2026-12-10: everything but the boot files lives on the HDD. The first time, copy
   # the stick's state (not its logs) there; the stick keeps its copy as a backup and its
   # boot flags (network-off, ntp-servers, hdd-readonly, recorder-off).
@@ -164,19 +178,21 @@ if [ "$approved" = "sda 1953525168 sda1 1 1953520064" ] && identity && mkdir -p 
     chmod 600 "$hs/devmode" 2>/dev/null && echo JOSHBOX_DEVMODE_FROM_STICK &&
     { mv -f "$st/devmode" "$st/devmode.used" 2>/dev/null || echo JOSHBOX_DEVMODE_FLAG_KEPT; }
 elif grep -q "^/dev/sda1 " /proc/mounts; then
-  umount "$h"; echo JOSHBOX_HDD_SKIPPED
-elif identity &&
+  umount "$h" || true; hstate=skipped; echo JOSHBOX_HDD_SKIPPED
+elif [ "$known" = yes ] &&
    blockdev --setro /dev/sda && blockdev --setro /dev/sda1 &&
    [ "$(blockdev --getro /dev/sda1)" = 1 ] && mkdir -p "$h" &&
    mount -t xfs -o ro,norecovery,nodev,nosuid,noexec /dev/sda1 "$h"; then
   if grep "^/dev/sda1 $h xfs ro," /proc/mounts | grep -qw norecovery; then
-    echo JOSHBOX_HDD_READONLY
+    hstate=readonly; echo JOSHBOX_HDD_READONLY
   else
-    umount "$h"; echo JOSHBOX_HDD_SKIPPED
+    umount "$h" || true; hstate=skipped; echo JOSHBOX_HDD_SKIPPED
   fi
 else
-  echo JOSHBOX_HDD_SKIPPED
+  [ "$known" = yes ] && hstate=skipped; echo JOSHBOX_HDD_SKIPPED
 fi
+# What the desktop shows (pvr/hdd.py notice): anything but writable -> "kept in memory".
+hdd status "$hstate" "$why" || echo JOSHBOX_HDD_STATUS_FAILED
 step desktop
 cd "$app"
 # Uploads (desktop_upload.py): the repackaging tools wait on the HDD, not in RAM.

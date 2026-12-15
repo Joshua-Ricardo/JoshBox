@@ -31,10 +31,12 @@ from desktop_update import IDLE_AFTER, Updater, busy_reason, restart as restart_
 
 try:
     from pvr import settings as owner_settings
+    from pvr import hdd as hdd_status
     from pvr.xmltv import REGIONS, ZONES, status_text
 except ImportError:  # repository layout without PYTHONPATH
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from pvr import settings as owner_settings
+    from pvr import hdd as hdd_status
     from pvr.xmltv import REGIONS, ZONES, status_text
 
 
@@ -1037,8 +1039,12 @@ def main():
         gone = {id(r) for r in rows}
         static_recordings[:] = [r for r in static_recordings if id(r) not in gone]
     menu.forget_deleted = forget_deleted
-    menu.system_extra = lambda: recorder_lines(args.state_file.parent, indexer) if args.recorder else [indexer.state]
+    menu.system_extra = lambda: [line for line in [hdd_status.notice()] if line] + (
+        recorder_lines(args.state_file.parent, indexer) if args.recorder else [indexer.state])
     menu.notice = load_error
+    disk = hdd_status.notice(toast=True)  # owner, 2026-12-15: say so, never fail silently
+    if disk:
+        menu.toast(disk, "error", seconds=30)
     if remote.needs_learning():
         menu.toast("New buttons to learn: Channel up and down (Settings › Learn remote buttons)"
                    if remote.version == 2 else "Teach JoshBox your remote: Settings › Learn remote buttons",
