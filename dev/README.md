@@ -53,7 +53,7 @@ How the pieces fit, how to build and test, how to run a build on a box. Releases
    `PVR/` folder; checked read-only first). Anything else is not mounted read-write and the TV
    says "Disk not recognised — recordings kept in memory". Stock recordings are kept and the
    disk is never formatted or partitioned. JoshBox writes only under `/JoshBox/`:
-   `recordings/`, `tvheadend/`, `timeshift/`, `state/` (settings, `update.json`, `devmode`;
+   `recordings/`, `tvheadend/`, `timeshift/`, `state/` (settings, `control-key`, `devmode`, optional `update.json`;
    copied once from the stick's `joshbox-state/`), `logs/`, `updates/`, `uploads/`, `tools/`.
    Without a writable HDD, state lives on the stick, then in RAM.
 
@@ -71,7 +71,9 @@ UI preview. Nothing is installed system-wide. The repo holds all source, fonts a
 | `build/remote-menu/transfer/`: `phoenix-player`, `debugfs.tar`, `runtime.SHA256SUMS`, `motion-tone-1080p.ts`, `recording-menu-1.ts`, `recording-menu-2.ts`, `recording-2.ts` | `build_launch_payload.py` | maintainer's checkout (`../FetchLinux`) |
 | `private/tuner-bringup/tuner-manager` | `build_usb_payload.py` (SHA-256 pinned) | PhoenixDVR release 36 (GPL-3.0) |
 | `private/phoenix-release36/opt-frontend/mkindex` | same (pinned) | PhoenixDVR release 36 |
-| `private/update-key` | `deploy.py`, `update_server.py`, `make_release.py` | `tools/update_server.py init` |
+| `private/release-ed25519.key` | `make_release.py`, `update_server.py` (signing) | `tools/make_release.py keygen` (once; public half goes in `pvr/release_keys.py`) |
+| `private/control-key-<host>` | `deploy.py` | `tools/deploy.py pair` (typed from the box's TV) |
+| `private/update-key` | transition only: old (HMAC) boxes, `--legacy-hmac-key` | the old `update_server.py init` |
 | `build/ffmpeg-src/ffmpeg-7.1.1.tar.xz` | `build_ffmpeg.sh` (hash checked) | https://ffmpeg.org/releases/ |
 | `phoenix/` base on the stick | `stage1.sh` | a PhoenixDVR installer stick |
 
@@ -82,7 +84,7 @@ python3 tools/build_font_atlas.py build/desktop/jbfont.bin
 python3 -m unittest discover -s tests -v
 ```
 
-About 220 tests; 4 skip without local artifacts (`launch payload not built`, `local artifacts`,
+About 370 tests; 4 skip without local artifacts (`launch payload not built`, `local artifacts`,
 `local sources`, `local stock sample`). CI (`.github/workflows/ci.yml`, Python 3.13) runs these
 two steps on every push to `main` and every PR.
 
@@ -117,30 +119,80 @@ build is byte-identical to an unbranded one (`tools/branding.py`).
 
 ## Running a build on a box
 
+Developer mode only. A normal box ignores this machine and takes updates only from GitHub
+Releases ([`RELEASING.md`](../RELEASING.md)). Keys live in `../FetchLinux/private/` (`--keys`).
+
 ```
-python3 tools/update_server.py init            # once: private/update-key + private/update.json
+python3 tools/deploy.py pair                   # once per box: type the control key from TV › System
 python3 tools/deploy.py status                 # version, update state, why it is busy
 python3 tools/deploy.py logs                   # log index; `logs native-desktop.log --bytes 50000`
 python3 tools/deploy.py push --restart         # build, offer on :8765, install, restart when idle
+python3 tools/deploy.py push --release build/release/0.1.0-rc.1   # offer a signed --local release
 ```
 
-`deploy.py` (default `--host joshbox.local`) signs `/control/api` requests with
-`private/update-key`. `push` works only if the box has that key in its `update.json`, has
-**developer mode** on, and its update source points at this machine (`http://<pi>:8765/`, set on
-`/control`); otherwise it fetches from GitHub. Restart is refused while recording or within 10
-minutes of a recording. Manual alternative: `python3 tools/update_server.py serve`, then
-Settings › Software update on the TV.
+`deploy.py` (default `--host joshbox.local`) signs `/control/api` requests with that box's own
+control key. The box makes the key at first start and shows it only on the TV, only in developer
+mode. `push` refuses a box that isn't in **developer mode**, because such a box would install
+the GitHub release instead. The box's update source must point at this machine
+(`http://<pi>:8765/`, set on `/control`). `push` signs the manifest on the fly with the release
+key, or `dev-ed25519.key` without one. It adds the old HMAC signature while `update-key` exists.
+Restart is refused while recording or within 10 minutes of a recording. Manual alternative:
+`python3 tools/update_server.py serve [--release DIR]`, then Settings › Software update on the
+TV.
 
-`update.json` reaches a box only by copying `private/update.json` to the stick as
-`joshbox-state/update.json` **before** the first boot with a writable HDD (the stick state is
-copied to `/JoshBox/state/` once).
+A developer box needs no `update.json` to take releases. `update_server.py init` writes
+`private/update.json` (the Pi's URL, plus `public_key` if you sign with your own dev key) for
+the stick's `joshbox-state/`. It is copied to `/JoshBox/state/` once, at the first boot with a
+writable HDD. Otherwise set the URL on `/control`.
+
+### First Ed25519 releases on the owner's box
+
+The owner's box runs `7b528aa`: an HMAC-only updater, the old Pi key in
+`/JoshBox/state/update.json`, and developer mode probably **off**. With developer mode off,
+that updater ignores the Pi URL and asks GitHub. Two releases are built from the same commit and
+differ only in version. **A** (`0.1.0-rc.1`) goes over the Pi; **B** (`0.1.0`) goes over GitHub.
+B sorts newer than A. Both carry Ed25519 plus the legacy HMAC signature.
+
+1. Once, on the Pi: `python3 tools/make_release.py keygen`, then commit `pvr/release_keys.py`.
+   Push `main` (owner consent) so that `--target` exists on GitHub for B.
+2. Build both from that commit:
+   `python3 tools/make_release.py 0.1.0-rc.1 --local --legacy-hmac-key ../FetchLinux/private/update-key`
+   and
+   `python3 tools/make_release.py 0.1.0 --legacy-hmac-key ../FetchLinux/private/update-key`
+   (dry run; prints the `gh release create` command).
+3. **A over the Pi.** On the TV: **System** tab › **OK five times** (developer mode on; the old
+   updater now uses the Pi URL). Make sure `update.json`'s `url` is this Pi
+   (`http://<pi>:8765/`; check or set it on `joshbox.local/control`). On the Pi:
+   `python3 tools/update_server.py serve --release build/release/0.1.0-rc.1`. On the TV:
+   Settings › Software update › OK (check), OK again (install), then Restart JoshBox. Or, from
+   the Pi, in one step: `python3 tools/deploy.py push --release build/release/0.1.0-rc.1 --restart --key-file ../FetchLinux/private/update-key`.
+   The old box answers to the old key.
+4. After the restart the box runs 0.1.0-rc.1 (TV › System shows the version). While developer
+   mode is still on, note the **Control key** on the System tab and run
+   `python3 tools/deploy.py pair`.
+5. **B over GitHub.** Publish B (`python3 tools/make_release.py 0.1.0 --legacy-hmac-key … --publish`,
+   or the printed `gh` command; owner's go-ahead; a full release, not a pre-release). Turn
+   developer mode **off** (System tab › OK five times, or `/control` › Turn off developer mode).
+   The box now asks GitHub, verifies with Ed25519 only, sees 0.1.0 > 0.1.0-rc.1, and offers it:
+   Settings › Software update › install, then restart.
+6. Afterwards: drop `--legacy-hmac-key` from later releases. Optionally remove `"key"` from the
+   box's `update.json`.
+
+Shortcut: skip A, and with developer mode off the 7b528aa box takes B straight from GitHub,
+using the legacy signature.
+
+Tested end to end without the box: the real 7b528aa `update.py` installed A from
+`update_server.py --release` (developer mode) and B from "GitHub" (developer mode off). The new
+updater then installed B over A, using Ed25519, and refused A replayed afterwards.
 
 ## Developer mode
 
 A shipped box is locked: `/control` is read-only and updates are pinned to `RELEASE_REPO` in
-`pvr/update.py` (`url`/`github` in `update.json` ignored). Developer mode (a `devmode` marker in
-the state directory, `vendor-userspace/desktop/devmode.py`) unlocks Check / Install / Restart,
-the update-source field and the `update.json` override.
+`pvr/update.py` (`url`/`github` in `update.json` ignored), verified with the built-in Ed25519
+release key and never downgraded. Developer mode (a `devmode` marker in the state directory,
+`vendor-userspace/desktop/devmode.py`) unlocks Check / Install / Restart, the update-source
+field, the `update.json` override (and extra `public_key`), installing any signed version, and
+shows the box's control key on the System tab.
 
 - **On:** TV › **System** tab › press **OK five times** (again to turn off); or a stick prepared
   with the hidden flag, `python3 setup/joshbox_setup.py prepare --dev --stick /media/usb --go`
