@@ -85,7 +85,19 @@ Watching a recording, with the on-screen progress bar.
 
 ![Settings](settings.png)
 
-Learn remote buttons, choose the guide region, lights and network sharing.
+Everyday settings: what's new, software update, the network address, Report a problem and Restart.
+
+### Settings — Advanced
+
+![Settings — Advanced](settings-advanced.png)
+
+One-time setup: learn remote buttons, guide region, TV control (HDMI-CEC), lights, network sharing.
+
+### Report a problem
+
+![Report a problem](report-problem.png)
+
+A short summary on the TV; the full report, with personal details left out, is at http://joshbox.local/report.
 
 ### System
 
