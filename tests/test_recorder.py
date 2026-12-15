@@ -389,6 +389,58 @@ class ClockTest(unittest.TestCase):
         self.assertFalse(recorder.clock_valid(datetime(1970, 1, 1, tzinfo=timezone.utc)))
 
 
+class LocalOffsetTest(unittest.TestCase):
+    """Issue #6: the broadcast offset flipped +600/+660/None and dvr_done fell back to +600."""
+
+    def test_region_offsets_follow_daylight_saving(self):
+        from pvr import settings
+        try:
+            import zoneinfo
+            zoneinfo.ZoneInfo("Australia/Sydney")
+        except Exception:  # no tz database here: the fixed cases below still run
+            zoneinfo = None
+        if zoneinfo is not None:
+            for region in settings.REGION_TIME:
+                zone = zoneinfo.ZoneInfo({"Canberra": "Australia/Sydney"}.get(region, f"Australia/{region}"))
+                for when in range(1767225600, 1767225600 + 3 * 366 * 86400, 3 * 3600 + 17):  # 2026-2028
+                    expected = int(datetime.fromtimestamp(when, zone).utcoffset().total_seconds() // 60)
+                    self.assertEqual(settings.region_offset(region, when), expected, (region, when))
+        summer, winter = 1797292800, 1782864000  # 2026-12-15 and 2026-07-01, 00:00 UTC
+        self.assertEqual(settings.region_offset("Sydney", summer), 660)
+        self.assertEqual(settings.region_offset("Sydney", winter), 600)
+        self.assertEqual(settings.region_offset("Brisbane", summer), 600)
+        self.assertIsNone(settings.region_offset("", summer))
+
+    def test_region_then_broadcast_then_sydney(self):
+        from pvr import settings
+        summer = 1797292800
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp)
+            self.assertEqual(settings.local_offset(state, summer), 660)  # was a fixed 600
+            self.assertEqual(settings.local_offset(state, summer, 570), 570)
+            settings.save(state, guide_region="Perth")
+            self.assertEqual(settings.local_offset(state, summer, 660), 480)
+            # The recorder's clock.json: a TDT without an offset keeps the last good one.
+            (state / "settings.json").unlink()
+            (state / "clock.json").write_text(json.dumps({"offset_minutes": 570}))
+            self.assertEqual(recorder.clock_offset(state, summer, None), 570)
+            self.assertEqual(recorder.clock_offset(state, summer, 600), 600)
+            (state / "clock.json").write_text(json.dumps({"offset_minutes": None}))
+            self.assertEqual(recorder.clock_offset(state, summer, None), 660)
+
+    def test_dvr_done_uses_the_region_in_summer(self):
+        sys.path.insert(0, str(ROOT / "vendor-userspace/desktop"))
+        import dvr_done
+        from pvr import settings
+        summer = 1797292800
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp)
+            self.assertEqual(dvr_done.local_offset(summer, (state / "none", state)), 660)
+            (state / "clock.json").write_text(json.dumps({"offset_minutes": 600}))
+            settings.save(state, guide_region="Adelaide")
+            self.assertEqual(dvr_done.local_offset(summer, (state,)), 630)
+
+
 class SidecarTest(unittest.TestCase):
     def test_hook_output_is_discovered_in_title_folders(self):
         with tempfile.TemporaryDirectory() as temp:

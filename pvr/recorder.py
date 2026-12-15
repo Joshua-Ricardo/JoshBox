@@ -242,6 +242,17 @@ def read_clock(frequency, seconds=8):
         connection.close()
 
 
+def clock_offset(state, when, broadcast):
+    """The local offset to record in clock.json (issue #6). The TOT's first 'AUS' entry
+    differs between multiplexes (+600/+660 on the owner's box) and a TDT carries none
+    (None was written): the guide region's DST-aware offset wins, then the broadcast's,
+    then the last good value, then Sydney's."""
+    if broadcast is None:
+        previous = load_json(Path(state) / "clock.json", {})
+        broadcast = previous.get("offset_minutes") if isinstance(previous, dict) else None
+    return settings.local_offset(state, when, broadcast)
+
+
 def set_clock(utc):
     time.clock_settime(time.CLOCK_REALTIME, utc.timestamp())
 
@@ -549,10 +560,12 @@ def main():
                 except OSError:
                     result = None
                 if result:
-                    utc, offset = result
+                    utc, broadcast = result
                     drift = abs(utc.timestamp() - time.time())
                     set_clock(utc)
+                    offset = clock_offset(args.state, utc.timestamp(), broadcast)
                     write_json(args.state / "clock.json", {"source": "TDT", "offset_minutes": offset,
+                                                          "broadcast_offset": broadcast,
                                                           "frequency": frequency, "set_at": utc.timestamp()})
                     print(f"RECORDER_CLOCK {utc.isoformat()} offset={offset} drift={drift:.0f}s", flush=True)
                     next_clock = time.monotonic() + CLOCK_EVERY

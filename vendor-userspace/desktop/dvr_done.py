@@ -11,19 +11,29 @@ import os
 from pathlib import Path
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # -I leaves the script's folder out
+try:
+    from pvr import settings  # bundle: pvr/ beside this file
+except ImportError:  # repository layout
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from pvr import settings
+
 STATE_DIRS = (Path("/tmp/fetch-tuner/media/hdd/JoshBox/state"), Path("/mnt/fl-state/joshbox-state"),
               Path("/tmp/joshbox-state"))
 
 
-def local_offset():
-    for directory in STATE_DIRS:
-        try:
-            value = json.loads((directory / "clock.json").read_text()).get("offset_minutes")
-            if type(value) is int and -720 <= value <= 840:
-                return value
-        except (OSError, ValueError, AttributeError):
+def local_offset(when, state_dirs=STATE_DIRS):
+    """Minutes east of UTC at `when` (issue #6): the guide region's offset with daylight
+    saving, else the broadcast's, else Sydney's (was a fixed +600, an hour out in summer)."""
+    for directory in state_dirs:
+        if not directory.is_dir():
             continue
-    return 600  # AEST when the broadcast gave no local time offset
+        try:
+            broadcast = json.loads((directory / "clock.json").read_text()).get("offset_minutes")
+        except (OSError, ValueError, AttributeError):
+            broadcast = None
+        return settings.local_offset(directory, when, broadcast)
+    return settings.local_offset(Path("/nonexistent"), when)
 
 
 def sidecar(arguments):
@@ -42,7 +52,7 @@ def sidecar(arguments):
             "source": "joshbox-dvr"}
     if 0 < start_s < stop_s:
         data["duration_ms"] = min((stop_s - start_s) * 1000, 0x7fffffff)
-        local = datetime.fromtimestamp(start_s, timezone(timedelta(minutes=local_offset())))
+        local = datetime.fromtimestamp(start_s, timezone(timedelta(minutes=local_offset(start_s))))
         data["recorded_at"] = local.strftime("%Y-%m-%d %H:%M")
     if error.strip() and error.strip().upper() != "OK":  # %e is "OK" on success
         data["error"] = error.strip()[:200]

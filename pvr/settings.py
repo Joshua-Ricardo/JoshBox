@@ -66,3 +66,51 @@ def save(state_dir, **changes):
     temporary.write_text(json.dumps(settings, indent=1) + "\n", encoding="utf-8")
     os.replace(temporary, path)
     return settings
+
+
+# Local time for a guide region without the tz database (the box's root may not carry it).
+# Standard offset in minutes and whether the state keeps daylight saving: since 2008 it
+# starts on the first Sunday of October at 02:00 standard time and ends on the first
+# Sunday of April at 03:00 daylight time (NSW, ACT, Victoria, Tasmania, South Australia).
+REGION_TIME = {"Adelaide": (570, True), "Brisbane": (600, False), "Canberra": (600, True),
+               "Darwin": (570, False), "Hobart": (600, True), "Melbourne": (600, True),
+               "Perth": (480, False), "Sydney": (600, True)}
+FALLBACK_REGION = "Sydney"  # no region chosen and no broadcast offset (issue #6)
+
+
+def _first_sunday(year, month):
+    from datetime import date
+    first = date(year, month, 1)
+    return first.toordinal() + (6 - first.weekday()) % 7
+
+
+def region_offset(region, when):
+    """Minutes east of UTC in a guide region at Unix time `when`, with daylight saving.
+    None for an unknown region."""
+    from datetime import date, datetime, timezone
+    rule = REGION_TIME.get(region)
+    if rule is None:
+        return None
+    standard, daylight = rule
+    if not daylight:
+        return standard
+    year = datetime.fromtimestamp(when, timezone.utc).year
+
+    def at(ordinal):  # 02:00 local standard time on that day, in Unix seconds
+        day = date.fromordinal(ordinal)
+        return datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp() + 7200 - standard * 60
+    ends, starts = at(_first_sunday(year, 4)), at(_first_sunday(year, 10))
+    return standard + 60 if when < ends or when >= starts else standard
+
+
+def local_offset(state_dir, when, broadcast=None):
+    """Offset for recording times (issue #6): the chosen guide region's (DST-aware), else
+    the broadcast's TOT offset, else Sydney's. The TOT gives the first 'AUS' entry, which
+    differs between multiplexes (600/660 seen) or is missing (TDT only), so the region wins."""
+    region = load(state_dir)["guide_region"]
+    offset = region_offset(region, when)
+    if offset is not None:
+        return offset
+    if type(broadcast) is int and -720 <= broadcast <= 840:
+        return broadcast
+    return region_offset(FALLBACK_REGION, when)
