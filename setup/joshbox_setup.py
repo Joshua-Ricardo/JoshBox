@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -80,10 +81,50 @@ def copy_to_stick(payload_dir: Path, stick: Path) -> None:
     if not (stick / "phoenix").is_dir():
         raise SystemExit(f"{stick} has no phoenix/ directory — format it and lay down the "
                          "Phoenix base first (see setup/README.md)")
-    dest = stick / "joshbox"
+    # Never leave a half-written joshbox/ (issue #17): copy to joshbox.new/, flush it, check
+    # it against the payload's own SHA256SUMS (what stage1.sh checks at boot), then swap it in
+    # with two renames, keeping the previous payload as joshbox.old/.
+    dest, new, old = stick / "joshbox", stick / "joshbox.new", stick / "joshbox.old"
+    if new.exists():
+        shutil.rmtree(new)
+    shutil.copytree(payload_dir, new)
+    sync()
+    problem = payload_problem(new)
+    if problem:
+        shutil.rmtree(new, ignore_errors=True)
+        raise SystemExit(f"the copy on the stick is not right ({problem}); the stick is unchanged")
     if dest.exists():
-        shutil.rmtree(dest)
-    shutil.copytree(payload_dir, dest)
+        if old.exists():
+            shutil.rmtree(old)
+        dest.rename(old)
+    new.rename(dest)
+    sync()
+
+
+def sync() -> None:
+    """Flush the stick's writes (os.sync is Unix-only; on Windows, eject the stick)."""
+    if hasattr(os, "sync"):
+        os.sync()
+
+
+def payload_problem(folder: Path):
+    """None when every file SHA256SUMS lists is present and matches, else what is wrong."""
+    import hashlib
+    try:
+        lines = (folder / "SHA256SUMS").read_text().splitlines()
+    except OSError:
+        return "no SHA256SUMS"
+    if not lines:
+        return "empty SHA256SUMS"
+    for line in lines:
+        digest, _, name = line.partition("  ")
+        try:
+            data = (folder / name).read_bytes()
+        except OSError:
+            return f"{name} is missing"
+        if hashlib.sha256(data).hexdigest() != digest:
+            return f"{name} does not match SHA256SUMS"
+    return None
 
 
 def write_dev_flag(stick: Path) -> None:

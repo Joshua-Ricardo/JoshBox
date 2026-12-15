@@ -10,7 +10,8 @@ the original Fetch software starts again.
 > - **The network install (step 5) hasn't been proven on a real box yet.** It has passed
 >   offline tests only; see [First hardware test](#first-hardware-test-owner-december-2026).
 >   It needs a Linux computer or a Raspberry Pi, and `sudo` for two commands it prints.
-> - **Updates are off on a new box.** The setup doesn't install the update settings yet.
+> - **Updates** come from this project's GitHub Releases and need no setup, but there is no
+>   signed release yet.
 > - **Recording to the box's hard drive** has only been switched on for the author's own disk.
 >   On other boxes the drive is read-only for now, and recordings are kept in memory.
 
