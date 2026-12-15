@@ -34,6 +34,7 @@ class FakeTvheadend:
         self.networks, self.muxes, self.services, self.channels = [], [], [], []
         self.autorecs = [{"uuid": "f" * 32, "comment": "made by hand", "title": "Keep"}]
         self.config = {"uuid": "c" * 32, "storage": "/old"}
+        self.upcoming = []
         self.next = 0
 
     def uuid(self):
@@ -45,7 +46,7 @@ class FakeTvheadend:
         grids = {"mpegts/network/grid": self.networks, "mpegts/mux/grid": self.muxes,
                  "mpegts/service/grid": self.services, "channel/grid": self.channels,
                  "dvr/autorec/grid": self.autorecs, "dvr/config/grid": [self.config],
-                 "dvr/entry/grid_upcoming": []}
+                 "dvr/entry/grid_upcoming": self.upcoming}
         if path in grids:
             return {"entries": [dict(row) for row in grids[path]]}
         if path == "mpegts/network/create":
@@ -66,7 +67,7 @@ class FakeTvheadend:
             self.autorecs.append(dict(fields["conf"], uuid=self.uuid()))
         elif path == "idnode/save":
             node = fields["node"]
-            for row in self.networks + self.autorecs + [self.config]:
+            for row in self.networks + self.muxes + self.autorecs + [self.config]:
                 if row["uuid"] == node["uuid"]:
                     row.update(node)
         elif path == "idnode/delete":
@@ -137,6 +138,56 @@ class ReconcilerTest(unittest.TestCase):
         self.assertEqual(len(api.autorecs), 1)  # only the hand-made rule
         self.assertTrue(any("mux scan" in e for e in summary["errors"]))
         self.assertTrue(any("clock" in e for e in summary["errors"]))
+
+    def test_failed_mux_scans_are_retried_with_backoff_but_never_near_a_recording(self):
+        api = FakeTvheadend(scanned=False)
+        (self.state / "rules.json").write_text("[]")
+        now = [1000.0]
+        wall = 1_800_000_000
+        reconciler = recorder.Reconciler(api, self.state, self.recordings, "ram", 64,
+                                         monotonic=lambda: now[0], wallclock=lambda: wall)
+
+        def run(at):
+            now[0] = at
+            before = len(api.calls)
+            summary = reconciler.run_once(True)
+            saves = [c for c in api.calls[before:] if c == "idnode/save"]
+            return summary, len(saves)
+
+        run(1000)  # creates the muxes; Tvheadend then reports one scan as failed
+        failed = api.muxes[0]
+        failed.update(scan_result=2, scan_state=0, iptv_muxname="CH40 0.0 MHz")
+        api.muxes[1].update(scan_result=1, scan_state=0)
+        self.assertEqual(run(1001)[1], 0)  # first seen: wait RESCAN_FIRST
+        self.assertEqual(run(1001 + recorder.RESCAN_FIRST - 1)[1], 0)
+        # A recording running (or starting soon) blocks the retry.
+        api.upcoming.append({"sched_status": "recording", "start": wall - 60})
+        self.assertEqual(run(1001 + recorder.RESCAN_FIRST)[1], 0)
+        api.upcoming[0] = {"sched_status": "scheduled", "start": wall + recorder.RESCAN_QUIET - 1}
+        self.assertEqual(run(1001 + recorder.RESCAN_FIRST)[1], 0)
+        api.upcoming[0] = {"sched_status": "scheduled", "start": wall + 3 * 3600}
+        t = 1001 + recorder.RESCAN_FIRST
+        summary, saves = run(t)
+        self.assertEqual(saves, 1)
+        self.assertEqual(failed["scan_state"], recorder.SCAN_PENDING)
+        self.assertNotIn("again at the next restart", summary["errors"][0])
+        # While Tvheadend is scanning nothing more is queued; a fresh failure waits longer.
+        self.assertEqual(run(t + 5000)[1], 0)
+        failed["scan_state"] = 0
+        self.assertEqual(run(t + 2 * recorder.RESCAN_FIRST - 1)[1], 0)
+        self.assertEqual(run(t + 2 * recorder.RESCAN_FIRST)[1], 1)
+        # Bounded: RESCAN_MAX retries per boot, then the summary says so.
+        for _ in range(recorder.RESCAN_MAX):
+            failed["scan_state"] = 0
+            t += 10 ** 6
+            summary, _ = run(t)
+        self.assertEqual(reconciler.rescans[failed["uuid"]][0], recorder.RESCAN_MAX)
+        self.assertIn("again at the next restart", summary["errors"][0])
+        self.assertEqual(run(t + 10 ** 7)[1], 0)
+        # A successful scan clears the record.
+        failed["scan_result"] = 1
+        run(t + 10 ** 7)
+        self.assertEqual(reconciler.rescans, {})
 
     def test_unknown_channel_rule_is_reported_not_created(self):
         api = FakeTvheadend()

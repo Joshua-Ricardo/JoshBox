@@ -30,6 +30,16 @@ PRIORITY = {"important": 0, "high": 1, "normal": 2, "low": 3}
 VALID_CLOCK_YEAR = 2025
 CLOCK_EVERY = 6 * 3600
 CLOCK_RETRY = 300  # until the first broadcast time (saved/NTP time may be approximate)
+# Failed Tvheadend mux scans (scan_result FAIL, "scan no data") are only retried by
+# Tvheadend at its next start, leaving their channels unrecordable for the whole boot.
+# Re-queue them ourselves: one mux per pass, after 10, 20, 40, 80 minutes, then give up
+# until the next boot; never while recording or within 15 minutes of a recording.
+RESCAN_FIRST = 600
+RESCAN_MAX = 4
+RESCAN_QUIET = 900
+SCAN_FAILED = (2, "FAIL")  # mpegts_mux scan_result MM_SCAN_FAIL
+SCAN_IDLE = (0, "IDLE")  # scan_state MM_SCAN_STATE_IDLE
+SCAN_PENDING = 1  # MM_SCAN_STATE_PEND: saving it queues a user scan (lower priority than DVR)
 
 
 def mux_url(frequency):
@@ -231,8 +241,12 @@ def clock_valid(now=None):
 # ---- Reconciler ----
 
 class Reconciler:
-    def __init__(self, api, state_dir, recordings, mode, free_mib):
+    def __init__(self, api, state_dir, recordings, mode, free_mib, *,
+                 monotonic=time.monotonic, wallclock=time.time):
         self.api = api  # callable(path, **fields) -> dict
+        self.monotonic, self.wallclock = monotonic, wallclock
+        self.rescans = {}  # mux uuid -> [retries so far, monotonic time of the next retry]
+        self.mux_rows = []
         self.state_dir = Path(state_dir)
         self.recordings = str(recordings)
         self.mode = mode
@@ -266,7 +280,43 @@ class Reconciler:
                 self.api("mpegts/network/mux_create", uuid=network,
                          conf={"iptv_url": url, "iptv_muxname": f"CH{label} {frequency / 1e6:.1f} MHz",
                                "enabled": 1, "epg": 1})
-        return {row.get("uuid"): row.get("iptv_url") for row in self.grid("mpegts/mux/grid")}
+        self.mux_rows = self.grid("mpegts/mux/grid")
+        return {row.get("uuid"): row.get("iptv_url") for row in self.mux_rows}
+
+    def retry_failed_scans(self):
+        """Re-queue at most one of our failed mux scans (see RESCAN_FIRST). Returns the
+        number of failed muxes that have used up their retries for this boot."""
+        now = self.monotonic()
+        prefix = f"http://127.0.0.1:{MANAGER[1]}/mux/"
+        failed = {row["uuid"]: row for row in self.mux_rows
+                  if isinstance(row.get("uuid"), str) and row.get("scan_result") in SCAN_FAILED
+                  and str(row.get("iptv_url", "")).startswith(prefix)}
+        self.rescans = {uuid: self.rescans.get(uuid, [0, now + RESCAN_FIRST]) for uuid in failed}
+        due = [uuid for uuid, (tries, when) in self.rescans.items()
+               if tries < RESCAN_MAX and when <= now and failed[uuid].get("scan_state") in SCAN_IDLE]
+        if due and not self.recording_soon():
+            uuid = min(due, key=lambda u: self.rescans[u])
+            entry = self.rescans[uuid]
+            self.api("idnode/save", node={"uuid": uuid, "scan_state": SCAN_PENDING})
+            entry[0] += 1
+            entry[1] = now + RESCAN_FIRST * 2 ** entry[0]
+            name = str(failed[uuid].get("iptv_muxname") or "mux")[:40]
+            print(f"RECORDER_RESCAN {name} retry={entry[0]}/{RESCAN_MAX}", flush=True)
+        return sum(tries >= RESCAN_MAX for tries, _ in self.rescans.values())
+
+    def recording_soon(self):
+        """True while anything records, or a scheduled recording starts within RESCAN_QUIET
+        (or its start is unknown): a scan must never compete with a recording for a tuner."""
+        horizon = self.wallclock() + RESCAN_QUIET
+        for row in self.grid("dvr/entry/grid_upcoming", sort="start", dir="ASC"):
+            status = row.get("sched_status")
+            if status == "recording":
+                return True
+            if status == "scheduled":
+                start = row.get("start_real", row.get("start"))
+                if not isinstance(start, (int, float)) or start <= horizon:
+                    return True
+        return False
 
     def channels(self, channels, mux_urls):
         services = self.grid("mpegts/service/grid")
@@ -354,8 +404,11 @@ class Reconciler:
             network = self.network()
             mux_urls = self.muxes(network, channels)
             channel_uuids, missing = self.channels(channels, mux_urls)
+            given_up = self.retry_failed_scans() if clock_ok else 0
             if missing:
-                self.errors.append(f"{missing} channels waiting for the Tvheadend mux scan")
+                self.errors.append(f"{missing} channels waiting for the Tvheadend mux scan"
+                                   + (f" ({given_up} frequencies failed to scan; they are tried"
+                                      " again at the next restart)" if given_up else ""))
         if clock_ok:
             self.rules(rules, channel_uuids, config_uuid)
         else:
