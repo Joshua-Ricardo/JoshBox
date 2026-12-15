@@ -35,6 +35,7 @@ class FakeTvheadend:
         self.autorecs = [{"uuid": "f" * 32, "comment": "made by hand", "title": "Keep"}]
         self.config = {"uuid": "c" * 32, "storage": "/old"}
         self.upcoming = []
+        self.failed = []
         self.next = 0
 
     def uuid(self):
@@ -46,7 +47,7 @@ class FakeTvheadend:
         grids = {"mpegts/network/grid": self.networks, "mpegts/mux/grid": self.muxes,
                  "mpegts/service/grid": self.services, "channel/grid": self.channels,
                  "dvr/autorec/grid": self.autorecs, "dvr/config/grid": [self.config],
-                 "dvr/entry/grid_upcoming": self.upcoming}
+                 "dvr/entry/grid_upcoming": self.upcoming, "dvr/entry/grid_failed": self.failed}
         if path == "mpegts/network/grid":  # Tvheadend adds the read-only mux count
             return {"entries": [dict(row, num_mux=sum(m["network"] == row["uuid"] for m in self.muxes))
                                 for row in self.networks]}
@@ -165,6 +166,41 @@ class ReconcilerTest(unittest.TestCase):
         api.muxes.append({"uuid": "9" * 32, "network": "d" * 32, "iptv_url": "http://example.invalid/"})
         self.reconcile(api, [])
         self.assertEqual(len(api.networks), 2)
+
+    def test_failed_recordings_are_reported(self):
+        # Issue #3: "No assigned adapters" and "Time missed" were only in Tvheadend's log.
+        import contextlib
+        import io
+        api = FakeTvheadend()
+        self.reconcile(api, [])
+        now = 1797000000
+        channel = api.channels[0]
+        api.failed = [
+            {"uuid": "a" * 32, "disp_title": "Seinfeld", "channel": channel["uuid"], "channelname": "9Go!",
+             "status": "Time missed", "start": now - 3600, "stop": now - 1800, "sched_status": "completedError"},
+            {"uuid": "b" * 32, "disp_title": "Old", "status": "Time missed",
+             "start": now - 9 * 86400, "stop": now - 9 * 86400 + 1800},  # over a week ago
+            {"uuid": "c" * 32, "disp_title": "Deleted", "status": "File missing",
+             "start": now - 7200, "stop": now - 6000}]  # not a failure
+        api.upcoming = [{"uuid": "d" * 32, "disp_title": "Bluey", "channel": channel["uuid"],
+                         "status": "No assigned adapters", "sched_status": "recordingError",
+                         "start": now - 60, "stop": now + 1500}]
+        reconciler = recorder.Reconciler(api, self.state, self.recordings, "ram", 64, wallclock=lambda: now)
+        log = io.StringIO()
+        with contextlib.redirect_stdout(log):
+            summary = reconciler.run_once(True)
+            reconciler.run_once(True)
+        failed = summary["failed"]
+        self.assertEqual([(f["title"], f["reason"], f["now"]) for f in failed], [
+            ("Bluey", "no tuner could get the channel", True),
+            ("Seinfeld", "it could not start in time", False)])
+        written = json.loads((self.state / "recorder.json").read_text())
+        self.assertEqual(len(written["failed"]), 2)
+        # Logged once each, with the channel's service state, and without the title.
+        lines = [line for line in log.getvalue().splitlines() if line.startswith("RECORDER_FAILED")]
+        self.assertEqual(len(lines), 2)
+        self.assertIn("status='No assigned adapters' channel_enabled=True service enabled=", lines[0])
+        self.assertNotIn("Bluey", log.getvalue())
 
     def test_waits_for_scan_and_clock(self):
         api = FakeTvheadend(scanned=False)
@@ -417,6 +453,62 @@ class RecordingUiTest(unittest.TestCase):
         menu.recordings_choice = 2
         menu.key("ok")
         self.assertEqual(menu.error, "No recording rules yet")
+
+
+class MissedRecordingUiTest(unittest.TestCase):
+    """Issue #3: a failed recording is shown once as a toast and marked in Scheduled."""
+
+    def test_toast_fits_and_is_shown_once(self):
+        from desktop_font import BODY, width as text_width
+        from pvr.tvheadend import FAILURE_REASONS
+        for reason in set(FAILURE_REASONS.values()) | {"it could not be recorded"}:
+            for title in ("Seinfeld", "A Very Long Documentary Title About Absolutely Everything " * 3):
+                for now in (False, True):
+                    text = desktop_services.missed_text({"title": title, "reason": reason, "now": now})
+                    # A toast is one line at most 620 px wide (desktop_ui.toast_layer).
+                    self.assertLessEqual(text_width(text, BODY) + 64, 620, text)
+        self.assertEqual(desktop_services.missed_text({"title": "Seinfeld", "reason": "poor reception"}),
+                         "Missed: Seinfeld — poor reception")
+        with tempfile.TemporaryDirectory() as temp:
+            state = Path(temp)
+            entry = {"uuid": "a" * 32, "title": "Seinfeld", "reason": "it could not start in time"}
+            (state / "recorder.json").write_text(json.dumps({"failed": [entry]}))
+            clock = [0.0]
+            notices = desktop_services.MissedNotices(state, clock=lambda: clock[0])
+            menu = Menu([])
+            self.assertTrue(notices.poll(menu))
+            self.assertEqual(menu.toasts[-1][:2], ("Missed: Seinfeld — it could not start in time", "error"))
+            clock[0] += 60
+            (state / "recorder.json").write_text(json.dumps({"failed": [entry], "updated": 1}))
+            self.assertFalse(notices.poll(menu))
+            # After a restart too (the uuids shown are kept beside recorder.json).
+            self.assertFalse(desktop_services.MissedNotices(state).poll(Menu([])))
+            more = [dict(entry, uuid=c * 32) for c in "bc"]
+            (state / "recorder.json").write_text(json.dumps({"failed": more + [entry]}))
+            clock[0] += 60
+            self.assertTrue(notices.poll(menu))
+            self.assertEqual(menu.toasts[-1][0], "2 recordings were missed: see Recordings › Scheduled")
+
+    def test_scheduled_list_marks_missed(self):
+        class Backend:
+            def jobs(self, limit):
+                return [{"disp_title": "Seinfeld", "status": "No assigned adapters",
+                         "sched_status": "completedError", "start": 1797000000},
+                        {"disp_title": "Bluey", "status": "Scheduled for recording",
+                         "sched_status": "scheduled", "start": 1797003600},
+                        {"disp_title": "Gone", "status": "File missing",
+                         "sched_status": "completedError", "start": 1797000000}]
+        panels = desktop_services.PvrPanels(Backend(), RuntimeError, names=())
+        try:
+            rows, _ = panels.fetch("DVR Jobs")
+        finally:
+            panels.close()
+        self.assertTrue(rows[0].detail.startswith("Missed: no tuner could get the channel"))
+        self.assertTrue(rows[1].detail.startswith("Scheduled for recording"))
+        self.assertTrue(rows[2].detail.startswith("File missing"))
+        from desktop_ui import scheduled_summary
+        self.assertEqual(scheduled_summary(rows), "3 upcoming and recent  ·  1 missed")
+        self.assertEqual(scheduled_summary(rows[1:]), "2 upcoming and recent")
 
 
 class GateTest(unittest.TestCase):

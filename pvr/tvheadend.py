@@ -10,6 +10,37 @@ class BackendError(RuntimeError):
     """The PVR service could not complete a request."""
 
 
+# Tvheadend's status text for a recording that failed (src/dvr/dvr_db.c dvr_entry_status,
+# src/streaming.c streaming_code2txt) -> a few plain words for the viewer (issue #3).
+NO_TUNER = "no tuner could get the channel"
+FAILURE_REASONS = {
+    "Time missed": "it could not start in time",
+    "No assigned adapters": NO_TUNER,
+    "No free adapter": "all tuners were busy",
+    "Adapter in use by another subscription": "all tuners were busy",
+    "No source available": NO_TUNER,
+    "No input detected": NO_TUNER,
+    "No service enabled": "the channel is switched off",
+    "No service assigned to channel": NO_TUNER,
+    "Tuning failed": "poor reception",
+    "Signal quality too poor": "poor reception",
+    "Weak stream": "poor reception",
+    "No A/V data received": "poor reception",
+    "Too many data errors": "poor reception",
+    "Not enough disk space": "the disk is full",
+    "File not created": "the recording file could not be made",
+}
+NOT_FAILURES = ("Completed OK", "Aborted by user", "User request", "Previously recorded", "File missing")
+
+
+def failure_reason(status):
+    """Plain reason for a failed recording's Tvheadend status, or None when the status is
+    not a failure (completed, stopped by the viewer, or its file deleted since)."""
+    if not isinstance(status, str) or not status or status in NOT_FAILURES:
+        return None
+    return FAILURE_REASONS.get(status, "it could not be recorded")
+
+
 class Tvheadend:
     def __init__(self, base="http://127.0.0.1:9981", *, timeout=3):
         endpoint = urlsplit(base)

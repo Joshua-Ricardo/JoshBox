@@ -18,7 +18,7 @@ from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pvr import dvb, settings, xmltv  # noqa: E402
-from pvr.tvheadend import BackendError, Tvheadend  # noqa: E402
+from pvr.tvheadend import BackendError, Tvheadend, failure_reason  # noqa: E402
 
 MANAGER = ("127.0.0.1", 9990)
 NETWORK = "JoshBox DVB-T"
@@ -40,6 +40,8 @@ CLOCK_RETRY = 300  # until the first broadcast time (saved/NTP time may be appro
 RESCAN_FIRST = 600
 RESCAN_MAX = 4
 RESCAN_QUIET = 900
+FAILED_DAYS = 7  # recorder.json lists failed recordings that ended this recently (issue #3)
+FAILED_LIMIT = 10
 SCAN_FAILED = (2, "FAIL")  # mpegts_mux scan_result MM_SCAN_FAIL
 SCAN_IDLE = (0, "IDLE")  # scan_state MM_SCAN_STATE_IDLE
 SCAN_PENDING = 1  # MM_SCAN_STATE_PEND: saving it queues a user scan (lower priority than DVR)
@@ -255,6 +257,7 @@ class Reconciler:
         self.mode = mode
         self.free_mib = free_mib
         self.errors = []
+        self.failures_logged = set()
 
     def grid(self, path, **query):
         return self.api(path, start=0, limit=2000, **query).get("entries", [])
@@ -411,7 +414,65 @@ class Reconciler:
             free = None
         return {"mode": self.mode, "free_mib": free, "recording": recording,
                 "next": {"title": nxt.get("disp_title", ""), "start": nxt.get("start")} if nxt else None,
+                "failed": self.failures(upcoming),
                 "errors": self.errors[-10:], "updated": time.time()}
+
+    def failures(self, upcoming=()):
+        """Recordings that failed lately (issue #3: "No assigned adapters", "Time missed"
+        were only in Tvheadend's log), newest first, for the desktop's notice. A recording
+        that is failing right now ("recordingError") is listed at once."""
+        since = self.wallclock() - FAILED_DAYS * 86400
+        rows = [row for row in upcoming if row.get("sched_status") == "recordingError"]
+        rows += self.grid("dvr/entry/grid_failed", sort="start", dir="DESC")
+        failed, seen = [], set()
+        for row in rows:
+            uuid, status = row.get("uuid"), row.get("status")
+            reason = failure_reason(status)
+            stop = row.get("stop_real", row.get("stop"))
+            start = row.get("start_real", row.get("start"))
+            if (not isinstance(uuid, str) or uuid in seen or reason is None
+                    or type(stop) is not int or type(start) is not int or stop < since):
+                continue
+            seen.add(uuid)
+            failed.append({"uuid": uuid, "title": str(row.get("disp_title") or row.get("title") or "")[:120],
+                           "channel": str(row.get("channelname") or "")[:80], "start": start,
+                           "reason": reason, "status": status[:80],
+                           "now": row.get("sched_status") == "recordingError"})
+            if uuid not in self.failures_logged:
+                self.failures_logged.add(uuid)
+                self.diagnose(row)
+        failed.sort(key=lambda item: item["start"], reverse=True)
+        return failed[:FAILED_LIMIT]
+
+    def diagnose(self, row):
+        """Log a failure once, with the state of its channel's services and muxes. No
+        titles are logged.
+
+        "No assigned adapters" (SM_CODE_NO_ADAPTERS, Tvheadend 5abbcda4d src/service.c
+        service_find_instance) means the channel offered no service instance at all: none
+        of its services was enabled and verified on an enabled mux and network, or the
+        channel had no services. Busy tuners give "No free adapter" instead. The owner's
+        box (2026-12-15 09:27, same channel that recorded fine the day before, same
+        Tvheadend process) logged nothing more at INFO level, so the cause is unconfirmed;
+        this line records what Tvheadend's API shows when it happens."""
+        status = str(row.get("status"))[:60]
+        detail = ""
+        try:
+            channel = next((c for c in self.grid("channel/grid") if c.get("uuid") == row.get("channel")), None)
+            services = set(channel.get("services") or []) if channel else set()
+            muxes = {m.get("uuid"): m for m in self.mux_rows}
+            parts = []
+            for service in self.grid("mpegts/service/grid"):
+                if service.get("uuid") in services:
+                    mux = muxes.get(service.get("multiplex_uuid"), {})
+                    parts.append(f"service enabled={service.get('enabled')} verified={service.get('verified')}"
+                                 f" mux={str(mux.get('iptv_muxname', '?'))[:24]} mux_enabled={mux.get('enabled')}"
+                                 f" scan={mux.get('scan_result')}")
+            detail = (f" channel_enabled={channel.get('enabled')} " if channel else " channel=missing ") + (
+                "; ".join(parts) or "no services")
+        except BackendError as error:
+            detail = f" diagnosis unavailable ({error.__class__.__name__})"
+        print(f"RECORDER_FAILED {str(row.get('uuid'))[:8]} status={status!r}{detail}", flush=True)
 
     def run_once(self, clock_ok=True):
         self.errors = []

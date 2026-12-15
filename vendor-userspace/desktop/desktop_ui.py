@@ -1415,7 +1415,7 @@ def recordings_page(frame, menu):
         return False
     frame.text(LEFT, CONTENT_TOP, "Recordings", HEADING, TEXT)
     labels = [("Library", f"{len(menu.library)} recordings" if menu.library else "Nothing recorded yet"),
-              ("Scheduled", f"{len(menu.programmes.get('DVR Jobs', ()))} upcoming and recent"),
+              ("Scheduled", scheduled_summary(menu.programmes.get("DVR Jobs", ()))),
               ("Recording rules", f"{len(menu.programmes.get('Rules', ()))} series rules")][:menu.recordings_choices]
     width = (RIGHT_EDGE - LEFT - 24 * (len(labels) - 1)) // len(labels)
     for index, (label, detail) in enumerate(labels):
@@ -1427,6 +1427,12 @@ def recordings_page(frame, menu):
         frame.text(x + 28, 206, label, TITLE, TEXT, width=width - 56)
         frame.text(x + 28, 250, detail, BODY, MUTED, width=width - 56)
     return False
+
+
+def scheduled_summary(jobs):
+    """Recordings › Scheduled card: the count, and how many were missed (issue #3)."""
+    missed = sum(job.detail.startswith("Missed") for job in jobs)
+    return f"{len(jobs)} upcoming and recent" + (f"  ·  {missed} missed" if missed else "")
 
 
 def settings_page(frame, menu):

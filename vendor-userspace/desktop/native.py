@@ -24,7 +24,7 @@ from desktop_timeshift import SWITCH_BACK_MS, PauseWatch, buffer_factory
 from desktop_live import LiveTV
 from desktop_playback import Playback, stop
 from desktop_stock import delete_stock, is_stock, stock_recordings, writable as stock_writable
-from desktop_services import PvrPanels, delete_rule, rule_programmes
+from desktop_services import MissedNotices, PvrPanels, delete_rule, rule_programmes
 from desktop_ui import CONTINUE, MAIN, Menu, desktop, group_library
 from desktop_cec import CecTest
 from desktop_update import IDLE_AFTER, Updater, busy_reason, restart as restart_box
@@ -587,6 +587,8 @@ def run(menu, playback, renderer, panels=None, live=None, remote=None, state_dir
                     present()
                 if panels is not None and panels.update(menu):
                     present()
+                if missed is not None and missed.poll(menu):
+                    present()  # a failed recording (issue #3): shown once, over playback too
                 if cec_test is not None and not cec_test.done and menu.help != cec_test.card():
                     menu.help = cec_test.card()  # e.g. the listening result arrived
                     present()
@@ -1050,7 +1052,7 @@ def main():
                    if remote.version == 2 else "Teach JoshBox your remote: Settings › Learn remote buttons",
                    seconds=20)
     menu.home_lines = lambda: home_lines(menu, state_dir, monitor)
-    panels = live = None
+    panels = live = missed = None
     if args.tvheadend is None:
         live = LiveTV(args.state_file.parent, buffers=buffer_factory(args.recorder or "ram", ROOT),
                       indexer=indexer)
@@ -1064,6 +1066,7 @@ def main():
             panels.guide_file = state_dir / "xmltv.json"
             panels.load_guide()
             panels.monitor = monitor = DvrMonitor(backend, BackendError, led=record_light(state_dir))
+            missed = MissedNotices(state_dir)  # issue #3: failed recordings, once each
             monitor.start()
             menu.series, menu.rules_file = True, args.state_file.parent / "rules.json"
             menu.programmes["Rules"] = rule_programmes(menu.rules_file)

@@ -5,11 +5,81 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import sys
 import time
 import re
 
+from desktop_font import BODY, ellipsize, width as text_width
 from desktop_guide import LOAD_AHEAD, Guide, GuideChannel, GuideEvent, slot_floor
 from desktop_ui import Programme
+
+try:
+    from pvr.tvheadend import failure_reason
+except ImportError:  # repository layout without PYTHONPATH
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from pvr.tvheadend import failure_reason
+
+TOAST_TEXT = 620 - 64 - 4  # desktop_ui.toast_layer: one line at most 620 px (4 px for joins)
+MISSED = "Missed"  # DVR Jobs rows for failed recordings start with this (Recordings badge)
+
+
+def missed_text(entry):
+    """One-line toast for a failed recording from recorder.json (issue #3)."""
+    prefix = "Not recording: " if entry.get("now") else "Missed: "
+    suffix = f" — {entry.get('reason') or 'it could not be recorded'}"
+    title = str(entry.get("title") or "a recording")
+    room = TOAST_TEXT - text_width(prefix + suffix, BODY)
+    if room < 120:  # a long reason: the title matters more
+        return prefix + ellipsize(title, BODY, TOAST_TEXT - text_width(prefix, BODY))
+    return prefix + ellipsize(title, BODY, room) + suffix
+
+
+class MissedNotices:
+    """Toast each failed recording once: recorder.json "failed", with the uuids already
+    shown kept in missed-seen.json beside it (so a restart does not repeat them)."""
+    INTERVAL = 20
+
+    def __init__(self, state_dir, clock=time.monotonic):
+        self.state_dir = Path(state_dir)
+        self.clock = clock
+        self.checked = None
+        self.stamp = None
+
+    def poll(self, menu):
+        if self.checked is not None and self.clock() - self.checked < self.INTERVAL:
+            return False
+        self.checked = self.clock()
+        summary = self.state_dir / "recorder.json"
+        try:
+            stamp = summary.stat().st_mtime_ns
+            if stamp == self.stamp:
+                return False
+            self.stamp = stamp
+            failed = json.loads(summary.read_text(encoding="utf-8")).get("failed")
+        except (OSError, ValueError, AttributeError):
+            return False
+        failed = [f for f in failed if isinstance(f, dict) and isinstance(f.get("uuid"), str)] \
+            if isinstance(failed, list) else []
+        seen_file = self.state_dir / "missed-seen.json"
+        try:
+            seen = json.loads(seen_file.read_text(encoding="utf-8"))
+            seen = [u for u in seen if isinstance(u, str)] if isinstance(seen, list) else []
+        except (OSError, ValueError):
+            seen = []
+        new = [f for f in failed if f["uuid"] not in seen]
+        if not new:
+            return False
+        if len(new) == 1:
+            menu.toast(missed_text(new[0]), "error", seconds=20)
+        else:
+            menu.toast(f"{len(new)} recordings were missed: see Recordings › Scheduled", "error", seconds=20)
+        try:
+            temp = seen_file.with_name(seen_file.name + ".new")
+            temp.write_text(json.dumps((seen + [f["uuid"] for f in new])[-100:]), encoding="utf-8")
+            os.replace(temp, seen_file)
+        except OSError:
+            pass
+        return True
 
 
 def rejection(error):
@@ -164,6 +234,10 @@ class PvrPanels:
                 if name == "DVR Jobs":
                     status = row.get("status") or row.get("sched_status")
                     detail = status if isinstance(status, str) else "Status is unavailable"
+                    reason = failure_reason(row.get("status"))
+                    if reason and row.get("sched_status") in ("completedError", "completedRerecord",
+                                                              "completedWarning", "recordingError"):
+                        detail = f"{MISSED}: {reason}"
                     metadata = "   ".join(value for value in (detail, metadata) if value)
                 else:
                     detail = row.get("description") or row.get("summary")
