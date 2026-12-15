@@ -12,7 +12,7 @@ How the pieces fit, how to build and test, how to run a build on a box. Releases
 | `vendor-userspace/desktop/` | TV interface (`native.py`, `desktop_*.py`), renderer `surface.c`, CEC `cec.c`, `fetch-pat.c`, web/DLNA/control server `share_server.py`, `devmode.py`, `whats_new.txt`, fonts |
 | `vendor-userspace/remote/` | `nx-remote.c` (remote input); `stage-runtime.sh` (extracts vendor libs from the box's own firmware slot at boot) |
 | `pvr/` | recorder, Tvheadend client, DVB/XMLTV guide, schedule, settings, OTA client `update.py`, `tvh-lean.SHA256SUMS` |
-| `setup/` | `joshbox_setup.py` first-install tool; factory-mode session and address predictor |
+| `setup/` | `joshbox_setup.py` first-install tool; passive discovery, temporary PC address, factory-mode session + pre-flight, address predictor |
 | `tests/` | unittest suite (offline) |
 | `screenshots/` | gallery rendered by `tools/make_snapshots.py` |
 | `tools/build_usb_payload.py` | builds the stick payload `build/usb/joshbox/` (calls the two below) |
