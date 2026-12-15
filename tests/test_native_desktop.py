@@ -10,6 +10,7 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs
 
 from pvr.tvheadend import BackendError, Tvheadend
 
@@ -142,7 +143,14 @@ class NativeDesktopTest(unittest.TestCase):
                 if self.path != "/api/dvr/entry/create_by_event":
                     self.send_error(404)
                     return
-                schedules.append(self.rfile.read(int(self.headers["Content-Length"])))
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                fields = parse_qs(body.decode(), keep_blank_values=True)
+                # Mirror Tvheadend api_dvr.c api_dvr_entry_create_from_single(): without
+                # both config_uuid and event_id the request fails with EINVAL (HTTP 400).
+                if "config_uuid" not in fields or "event_id" not in fields:
+                    self.send_error(400)
+                    return
+                schedules.append(body)
                 self.reply({"uuid": "c" * 32})
 
             def reply(self, data):
@@ -181,7 +189,9 @@ class NativeDesktopTest(unittest.TestCase):
                 panels.schedule_result.result(timeout=2)
                 self.assertTrue(panels.update(self.menu))
                 self.assertEqual(self.menu.notice, "Recording request accepted")
-                self.assertEqual(schedules, [b"event_id=127"])
+                self.assertEqual(len(schedules), 1)
+                self.assertEqual(parse_qs(schedules[0].decode(), keep_blank_values=True),
+                                 {"event_id": ["127"], "config_uuid": [""]})
                 panels.futures["DVR Jobs"].result(timeout=2)
                 panels.update(self.menu)
                 self.assertEqual(len(job_requests), 2)

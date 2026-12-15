@@ -32,7 +32,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"])).decode()
-        self.server.requests.append((self.path, parse_qs(body)))
+        self.server.requests.append((self.path, parse_qs(body, keep_blank_values=True)))
         result = [] if parse_qs(body).get("event_id") == ["99"] else [IDENTIFIER]
         self.reply({"uuid": result})
 
@@ -70,6 +70,12 @@ class TvheadendTest(unittest.TestCase):
         self.assertEqual(self.server.requests[-1],
                          ("/api/dvr/entry/create_by_event",
                           {"event_id": ["42"], "config_uuid": [IDENTIFIER]}))
+        # Without a profile the default DVR profile ("") must still be named: Tvheadend
+        # rejects create_by_event with HTTP 400 when config_uuid is absent.
+        self.assertEqual(self.client.schedule_event(43), IDENTIFIER)
+        self.assertEqual(self.server.requests[-1],
+                         ("/api/dvr/entry/create_by_event",
+                          {"event_id": ["43"], "config_uuid": [""]}))
         with self.assertRaisesRegex(BackendError, "did not confirm"):
             self.client.schedule_event(99)
         self.assertEqual(self.client.schedule_manual(IDENTIFIER, 10, 20, "News"), IDENTIFIER)

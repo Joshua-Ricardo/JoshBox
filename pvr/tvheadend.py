@@ -135,9 +135,12 @@ class Tvheadend:
     def schedule_event(self, event_id, *, config_uuid=None):
         if type(event_id) is not int or not 0 < event_id <= 0xffffffff:
             raise ValueError("Invalid Tvheadend event identifier")
-        fields = {"event_id": event_id}
-        if config_uuid is not None:
-            fields["config_uuid"] = self._uuid(config_uuid)
+        # api_dvr.c api_dvr_entry_create_from_single() answers EINVAL (HTTP 400) when
+        # config_uuid is absent, so it is always sent. An empty value selects the default
+        # DVR profile: dvr_config_find_by_list() matches the profile named "" and otherwise
+        # falls back to dvr_config_find_by_name_default().
+        fields = {"event_id": event_id,
+                  "config_uuid": "" if config_uuid is None else self._uuid(config_uuid)}
         return self._created("dvr/entry/create_by_event", fields)
 
     def schedule_manual(self, channel_uuid, start, stop, title, *, config_uuid=None, priority=None):
