@@ -19,7 +19,7 @@ native = runpy.run_path(str(Path(__file__).resolve().parents[1] /
                             "vendor-userspace/desktop/native.py"))
 from desktop_media import Recording, discover_recordings
 from desktop_playback import Playback, Status
-from desktop_services import PvrPanels
+from desktop_services import PvrPanels, rejection
 from desktop_font import ellipsize, width as text_width
 from desktop_ui import BODY, Frame
 
@@ -110,6 +110,17 @@ class NativeDesktopTest(unittest.TestCase):
         self.assertEqual(frame.texts(), ["Okay shows the channel’s programmes"])
         frame.text(500, 50, "Right", align="right")
         self.assertIn(b"T ", frame.encode())
+
+    def test_recording_failures_explain_what_to_do(self):
+        messages = {rejection(BackendError(text)) for text in (
+            "Tvheadend did not confirm a recording", "Tvheadend response unavailable or invalid",
+            "Tvheadend returned HTTP 400")}
+        self.assertEqual(len(messages), 3)
+        for message in messages:
+            self.assertNotIn("Tvheadend", message)
+            self.assertNotIn("rejected", message)
+            # A toast is one line at most 620 px wide (desktop_ui.toast_layer).
+            self.assertLessEqual(text_width(message, BODY) + 64, 620, message)
 
     def test_local_backend_projection_and_programme_dialog(self):
         schedules = []

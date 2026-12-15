@@ -12,6 +12,16 @@ from desktop_guide import LOAD_AHEAD, Guide, GuideChannel, GuideEvent, slot_floo
 from desktop_ui import Programme
 
 
+def rejection(error):
+    """A short, actionable toast for a recording request that failed (one line, 620 px)."""
+    text = str(error)
+    if "did not confirm" in text:
+        return "Not recorded: this programme has already ended"
+    if "unavailable" in text:
+        return "The recorder is still starting: try again in a minute"
+    return "Could not set this recording: please try again"
+
+
 def rule_programmes(path):
     """Recording rules from rules.json as list rows (Recordings > Recording rules)."""
     try:
@@ -284,8 +294,8 @@ class PvrPanels:
             if existing is not None:
                 return False, f"Already recording this channel ({existing})"
             self.backend.schedule_manual(channel_uuid, start, start + minutes * 60, title)
-        except (self.backend_error, ValueError):
-            return False, "Recording request was rejected"
+        except (self.backend_error, ValueError) as error:
+            return False, rejection(error)
         return True, f"Recording the next {minutes} minutes"
 
     def cancel(self, entry_uuid, recording):
@@ -307,8 +317,8 @@ class PvrPanels:
             if existing is not None:
                 return False, f"Already set to record: {existing}"
             self.backend.schedule_event(event_id)
-        except (self.backend_error, ValueError):
-            return False, "Recording request was rejected"
+        except (self.backend_error, ValueError) as error:
+            return False, rejection(error)
         return True, "Recording request accepted"
 
     def close(self):
