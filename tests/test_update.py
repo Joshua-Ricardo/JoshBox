@@ -281,6 +281,37 @@ class ControlTest(unittest.TestCase):
         self.assertNotIn("Set update source", page)
         self.assertIn("Developer mode is off", page)
 
+    def test_turn_off_developer_mode_button_reaches_the_box(self):
+        # The page's "Turn off developer mode" button posts to /control/devmode; the share
+        # server must route it to Control.browser (which itself requires developer mode).
+        import http.client
+        import share_server
+        server = ThreadingHTTPServer(("127.0.0.1", 0), share_server.handler(None, control=self.control))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def post(path, body):
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+            connection.request("POST", path, body, {"Content-Type": "application/x-www-form-urlencoded"})
+            response = connection.getresponse()
+            data = response.read()
+            connection.close()
+            return response.status, data
+
+        self.assertIn('action="/control/devmode"', self.control.page())
+        token = f"token={self.control.token}"
+        self.assertEqual(post("/control/devmode", "token=wrong")[0], 403)
+        self.assertTrue((self.state / "devmode").is_file())
+        status, page = post("/control/devmode", token)
+        self.assertEqual(status, 200)
+        self.assertIn(b"Developer mode turned off", page)
+        self.assertFalse((self.state / "devmode").exists())
+        # Once off, the browser can neither use nor re-enable it.
+        self.assertEqual(post("/control/devmode", token)[0], 403)
+        self.assertFalse((self.state / "devmode").exists())
+        self.assertEqual(post("/control/shell", token)[0], 404)
+
     def test_signed_api_still_works_without_developer_mode(self):
         # The key-signed API (tools/deploy.py) is strong auth, so it is not gated by dev mode.
         (self.state / "devmode").unlink()

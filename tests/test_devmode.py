@@ -39,5 +39,44 @@ class DevModeTest(unittest.TestCase):
         self.assertFalse(devmode.enabled(self.dir))
 
 
+class StickFlagTest(unittest.TestCase):
+    """init.sh promotes the stick's devmode flag to the HDD once, then retires it."""
+
+    def snippet(self):
+        lines = (ROOT / "vendor-userspace/usb/init.sh.in").read_text().splitlines()
+        start = next(i for i, line in enumerate(lines) if line.strip().startswith('[ -f "$st/devmode" ]'))
+        end = start
+        while lines[end].rstrip().endswith("&&"):
+            end += 1
+        return "\n".join(lines[start:end + 1])
+
+    def boot(self, st, hs):
+        import subprocess
+        script = f'set -e\nst="{st}"\nhs="{hs}"\n{self.snippet()}\necho DONE\n'
+        return subprocess.run(["sh", "-c", script], capture_output=True, text=True, check=True).stdout
+
+    def test_turning_off_survives_a_reboot(self):
+        with tempfile.TemporaryDirectory() as temp:
+            st, hs = Path(temp) / "stick", Path(temp) / "hdd"
+            st.mkdir()
+            hs.mkdir()
+            (st / "devmode").write_text("setup\n")
+            out = self.boot(st, hs)
+            self.assertIn("JOSHBOX_DEVMODE_FROM_STICK", out)
+            self.assertTrue(devmode.enabled(hs))
+            self.assertFalse((st / "devmode").exists())
+            self.assertTrue((st / "devmode.used").exists())
+            devmode.disable(hs)  # "Turn off developer mode"
+            out = self.boot(st, hs)  # next boot
+            self.assertIn("DONE", out)
+            self.assertNotIn("JOSHBOX_DEVMODE_FROM_STICK", out)
+            self.assertFalse(devmode.enabled(hs))
+
+    def test_no_flag_no_hdd_is_harmless_under_set_e(self):
+        with tempfile.TemporaryDirectory() as temp:
+            self.assertIn("DONE", self.boot(Path(temp) / "stick", Path(temp) / "hdd"))
+            self.assertFalse(devmode.enabled(Path(temp) / "hdd"))
+
+
 if __name__ == "__main__":
     unittest.main()

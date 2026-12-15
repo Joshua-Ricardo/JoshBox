@@ -158,8 +158,11 @@ if [ "$approved" = "sda 1953525168 sda1 1 1953520064" ] && identity && mkdir -p 
   [ -d "$hs" ] && echo JOSHBOX_STATE_HDD && restore_clock "$hs"
   # Developer mode (devmode.py): a secret flag on the stick enables it and is saved to the
   # HDD, so it survives reboots even after the stick flag is removed. Never auto-disabled.
+  # The stick flag is used once (renamed devmode.used), so "Turn off developer mode" (web
+  # page or remote) stays off after a reboot; re-prepare the stick with --dev to turn it on.
   [ -f "$st/devmode" ] && [ -d "$hs" ] && cp "$st/devmode" "$hs/devmode" 2>/dev/null &&
-    chmod 600 "$hs/devmode" 2>/dev/null && echo JOSHBOX_DEVMODE_FROM_STICK
+    chmod 600 "$hs/devmode" 2>/dev/null && echo JOSHBOX_DEVMODE_FROM_STICK &&
+    { mv -f "$st/devmode" "$st/devmode.used" 2>/dev/null || echo JOSHBOX_DEVMODE_FLAG_KEPT; }
 elif grep -q "^/dev/sda1 " /proc/mounts; then
   umount "$h"; echo JOSHBOX_HDD_SKIPPED
 elif identity &&

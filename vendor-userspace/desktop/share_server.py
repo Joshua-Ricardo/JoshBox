@@ -585,7 +585,9 @@ def handler(share, diagnostics=None, control=None, uploads=None):
                 status, answer = control.api(body, self.headers.get("X-JoshBox-Signature"))
                 return self.send(status, json.dumps(answer, indent=1), "application/json; charset=utf-8")
             action = path[len("/control/"):]
-            if action not in ("check", "install", "restart", "source"):
+            # Control.browser() refuses every one of these unless developer mode is on;
+            # "devmode" can only turn it off (desktop_update.Control.act).
+            if action not in ("check", "install", "restart", "source", "devmode"):
                 return self.send(404, "Not found\n")
             status, message = control.browser(action, body)
             self.send(status, control.page(message), "text/html; charset=utf-8",
