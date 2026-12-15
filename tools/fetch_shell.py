@@ -177,7 +177,7 @@ USB_BOOT_COMMAND = "batch -fatfs usbdisk0:joshbox/f00.txt"
 # the only environment writes this tool can send, and each needs the owner's approval.
 STARTUP_VALUE = f"waitusb -t=10 && {USB_BOOT_COMMAND}"
 # Robust boot: BOLT loads the JoshBox batch from usbdisk0 only, so a second USB device
-# (e.g. a DVD drive) that takes the usbdisk0 slot sends the box to stock Fetch instead.
+# (e.g. another USB drive) that takes the usbdisk0 slot sends the box to stock Fetch instead.
 # Trying usbdisk0/1/2 in turn finds the stick wherever it lands. VERIFY ON THE BOX FIRST:
 # `show usb` to see the numbering with the extra device in, and that BOLT honours `||`
 # (the single-disk STARTUP_VALUE only uses `&&`, which is confirmed). docs/BOOT_ONLY_JOSHBOX.md.

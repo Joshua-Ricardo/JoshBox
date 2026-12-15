@@ -40,7 +40,7 @@ Pre-release. What works today:
 - `joshbox_setup.py find` — **dry run**: shows the addresses it would probe.
 - `joshbox_setup.py startup` — print the BOLT `STARTUP` values (single / robust /
   only-JoshBox) and the rollback. The robust form tries `usbdisk0/1/2` so an extra USB device
-  (e.g. a DVD drive) at power-on can't knock the box into stock Fetch.
+  (e.g. a second USB drive) at power-on can't knock the box into stock Fetch.
 - `joshbox_setup.py install` — **dry run by default**: prints the exact factory-mode handoff
   (the verification, the `yuxing-utility.elf -env` writes, the rollback). The handoff itself —
   login, identity checks, the single `STARTUP` + `RUNLEVEL 1` NVRAM write, two-copy verify,
