@@ -14,7 +14,7 @@ target_gcc=$sysroot/usr/lib/gcc-cross/arm-linux-gnueabihf/14
 export SOURCE_DATE_EPOCH=1768345751
 source_hash=e3027870ffa63466734e56a7f9f4c94364aba911fddd3d13db081097c07ccc67
 if [ ! -x "$compiler/bin/arm-linux-gnueabihf-gcc-14" ] || [ ! -f "$target_lib/crt1.o" ]; then
-    echo "Prepare the existing JoshBox cross toolchain and native sysroot first" >&2
+    echo "Prepare the cross toolchain and sysroot first: sh tools/fetch_toolchain.sh" >&2
     exit 2
 fi
 if [ "$(df --output=avail -B1 "$(dirname "$out")" | tail -n 1)" -lt 3000000000 ]; then

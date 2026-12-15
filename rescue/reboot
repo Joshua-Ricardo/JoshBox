@@ -1,9 +1,0 @@
-#!/bin/busybox sh
-# Invoke after explicit approval and with storage acquisition stopped.
-set -eu
-if awk '$1 ~ /^\/dev\// { found=1 } END { exit !found }' /proc/mounts; then
-    echo "Unmount block storage before rebooting" >&2
-    exit 1
-fi
-sync
-exec /bin/busybox reboot -f

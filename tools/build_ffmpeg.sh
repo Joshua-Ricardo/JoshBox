@@ -5,7 +5,7 @@
 #   signed by the FFmpeg release key FCF986EA15E6E293A5644F10B4322F04D67658D8 (verified
 #   with gpg on 2026-12-10). No codecs: demuxers, the MPEG-TS/ADTS muxers, parsers and
 #   bitstream filters only. Static against Debian's libc6-dev-armhf-cross 2.41-11cross1
-#   (unpacked into build/toolchain like the compiler, docs/BUILD.md).
+#   (unpacked into build/toolchain like the compiler by tools/fetch_toolchain.sh).
 # Output: build/ffmpeg/ffmpeg-tools.tar.gz (ffmpeg + ffprobe, about 2 MB).
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
