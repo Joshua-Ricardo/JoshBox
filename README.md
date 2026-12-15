@@ -6,8 +6,9 @@ scheduled recordings, playback with resume, HDMI-CEC TV power, uploads from a br
 over-the-air updates. It runs entirely on the box from a USB stick, writes recordings to the
 box's own hard drive, and falls back to the stock software when the stick is removed.
 
-> Status: working on the author's box; pre-release. The setup tool (`setup/`) is new and not
-> yet proven end to end — see `setup/README.md`.
+> Status: pre-release, working on the author's box. There's no downloadable release yet, and
+> the network install hasn't been proven on a second box. The gaps are listed at the top of
+> [`setup/README.md`](setup/README.md).
 
 ## Screens
 
@@ -25,21 +26,13 @@ your network. **TV Guide** is a seven-day grid; press Record on any programme to
 and rewinds to the hard drive. The full gallery (17 screens) is in
 [`screenshots/`](screenshots/README.md); regenerate it with `python3 tools/make_snapshots.py`.
 
-## What's here
+## Get started
 
-- `vendor-userspace/` — the on-box system: the TV interface and renderer (`desktop/`), the
-  boot/supervisor glue (`runtime/`, `usb/`).
-- `pvr/` — recorder, settings, EPG and the over-the-air update client.
-- `tools/` — build the USB payload and RAM bundle, and deploy/update a box over the network.
-- `setup/` — the cross-platform tool that prepares a stick and installs JoshBox onto a box
-  without a serial cable.
-- `tests/` — the test suite (`python3 -m unittest discover -s tests`).
-
-## Setting up a box
-
-See `setup/README.md`. In short: prepare a USB stick, connect the box to your network, put
-the box into its factory mode with a remote sequence, and the tool does the rest. After that,
-updates and restarts happen over the network and the rest is on the TV.
+You need a Fetch Mighty, a 4–32 GB USB stick, an Ethernet cable, the Fetch remote and a
+computer with Python 3. No serial cable and no opening the box. Step by step, in plain language:
+**[`setup/README.md`](setup/README.md)**: format the stick, add the Phoenix base, copy JoshBox
+onto it, put the box into factory mode with the remote, run the installer. Pull the stick out
+and the box starts the normal Fetch software again.
 
 ## On your network: web access and media server
 
@@ -64,20 +57,13 @@ no account, no cloud. Two ways in:
 mDNS (`<name>.local`) and the media-server advertisement are built in, which is why a smart TV
 on the same network picks it up straight away.
 
-## Building and deploying
+## Developing and releasing
 
-- Build the USB payload: `tools/build_usb_payload.py`. Build the in-RAM bundle:
-  `tools/build_ram_bundle.py`. These need build artifacts under `build/` (not in this repo;
-  see [Building the ARM pieces](dev/README.md#building-the-arm-pieces)).
-- Deploy to a box on the same network: `tools/deploy.py push --restart`.
-
-## Contributing
-
-See [`CONTRIBUTING.md`](CONTRIBUTING.md) and the [developer guide](dev/README.md): build and
-test, deploy to a box, cut a release, and enable **developer mode**. On a shipped box the web
-control page is read-only and updates come only from this project's GitHub releases; developer
-mode (enabled only with real access to the box) unlocks restart, update checks and the update
-source.
+- [`dev/README.md`](dev/README.md): repo map, how the box boots and runs, build, test, UI
+  preview, deploy to a box, developer mode.
+- [`RELEASING.md`](RELEASING.md): versioning, building and signing a release, the update
+  contract, rollback, known gaps.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md): bug reports (GitHub Issues), ground rules.
 
 ## Credits and licence
 
