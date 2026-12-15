@@ -22,6 +22,9 @@ from pvr.tvheadend import BackendError, Tvheadend  # noqa: E402
 
 MANAGER = ("127.0.0.1", 9990)
 NETWORK = "JoshBox DVB-T"
+# Earlier names of the same network (issue #8): an existing Tvheadend config keeps its
+# network, muxes and channels, renamed, instead of gaining a second, empty network.
+OLD_NETWORKS = ("FetchLinux DVB-T",)
 MAX_STREAMS = 3  # tuners 1-3; tuner 4 is the desktop's live tuner
 OWNER = "joshbox:"
 PATHNAME = "$t/$t - %F %R$n.$x"
@@ -257,17 +260,36 @@ class Reconciler:
         return self.api(path, start=0, limit=2000, **query).get("entries", [])
 
     def network(self):
-        for row in self.grid("mpegts/network/grid"):
-            if row.get("networkname") == NETWORK:
-                if row.get("max_streams") != MAX_STREAMS:
-                    self.api("idnode/save", node={"uuid": row["uuid"], "max_streams": MAX_STREAMS})
-                return row["uuid"]
-        self.api("mpegts/network/create", **{"class": "iptv_network"},
-                 conf={"networkname": NETWORK, "max_streams": MAX_STREAMS, "skipinitscan": False})
-        for row in self.grid("mpegts/network/grid"):
-            if row.get("networkname") == NETWORK:
-                return row["uuid"]
-        raise BackendError("Tvheadend did not create the IPTV network")
+        """Our IPTV network's uuid: found by name (or an earlier name, then renamed), else
+        created. If an earlier build already made a second, empty one beside the renamed
+        network, the empty one is deleted; a network holding muxes is never deleted."""
+        names = (NETWORK,) + OLD_NETWORKS
+        found = [row for row in self.grid("mpegts/network/grid")
+                 if row.get("networkname") in names and isinstance(row.get("uuid"), str)]
+        if not found:
+            self.api("mpegts/network/create", **{"class": "iptv_network"},
+                     conf={"networkname": NETWORK, "max_streams": MAX_STREAMS, "skipinitscan": False})
+            for row in self.grid("mpegts/network/grid"):
+                if row.get("networkname") == NETWORK:
+                    return row["uuid"]
+            raise BackendError("Tvheadend did not create the IPTV network")
+
+        def muxes(row):
+            return row.get("num_mux") if type(row.get("num_mux")) is int else 0
+        keep = max(found, key=lambda row: (muxes(row), row.get("networkname") == NETWORK))
+        for row in found:
+            if row is not keep and muxes(row) == 0 and "num_mux" in row:
+                self.api("idnode/delete", uuid=row["uuid"])
+                print(f"RECORDER_NETWORK removed empty duplicate {row['networkname']!r}", flush=True)
+        node = {}
+        if keep.get("networkname") != NETWORK:
+            node["networkname"] = NETWORK
+            print(f"RECORDER_NETWORK renamed {keep['networkname']!r} to {NETWORK!r}", flush=True)
+        if keep.get("max_streams") != MAX_STREAMS:
+            node["max_streams"] = MAX_STREAMS
+        if node:
+            self.api("idnode/save", node=dict(node, uuid=keep["uuid"]))
+        return keep["uuid"]
 
     def muxes(self, network, channels):
         existing = {row.get("iptv_url"): row for row in self.grid("mpegts/mux/grid")}

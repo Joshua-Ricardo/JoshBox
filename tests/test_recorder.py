@@ -47,6 +47,9 @@ class FakeTvheadend:
                  "mpegts/service/grid": self.services, "channel/grid": self.channels,
                  "dvr/autorec/grid": self.autorecs, "dvr/config/grid": [self.config],
                  "dvr/entry/grid_upcoming": self.upcoming}
+        if path == "mpegts/network/grid":  # Tvheadend adds the read-only mux count
+            return {"entries": [dict(row, num_mux=sum(m["network"] == row["uuid"] for m in self.muxes))
+                                for row in self.networks]}
         if path in grids:
             return {"entries": [dict(row) for row in grids[path]]}
         if path == "mpegts/network/create":
@@ -72,6 +75,7 @@ class FakeTvheadend:
                     row.update(node)
         elif path == "idnode/delete":
             self.autorecs = [row for row in self.autorecs if row["uuid"] != fields["uuid"]]
+            self.networks = [row for row in self.networks if row["uuid"] != fields["uuid"]]
         else:
             raise AssertionError(path)
         return {}
@@ -130,6 +134,37 @@ class ReconcilerTest(unittest.TestCase):
         comments = sorted(r["comment"] for r in api.autorecs)
         self.assertEqual(comments, ["joshbox:octonauts", "made by hand"])
         self.assertFalse(next(r for r in api.autorecs if r["comment"] == "joshbox:octonauts")["enabled"])
+
+    def test_renamed_network_is_kept_not_duplicated(self):
+        # Issue #8: a FetchLinux-era config keeps its network (and muxes), renamed.
+        api = FakeTvheadend()
+        self.reconcile(api, [])
+        old = api.networks[0]
+        old["networkname"], old["max_streams"] = "FetchLinux DVB-T", 2
+        muxes = len(api.muxes)
+        api.calls.clear()
+        self.assertEqual(self.reconcile(api, [])["errors"], [])
+        self.assertNotIn("mpegts/network/create", api.calls)
+        self.assertEqual([(n["uuid"], n["networkname"], n["max_streams"]) for n in api.networks],
+                         [(old["uuid"], "JoshBox DVB-T", 3)])
+        self.assertEqual(len(api.muxes), muxes)
+
+    def test_empty_duplicate_network_is_removed(self):
+        # A build that already made a second, empty "JoshBox DVB-T" beside the old one.
+        api = FakeTvheadend()
+        self.reconcile(api, [])
+        old = api.networks[0]
+        old["networkname"] = "FetchLinux DVB-T"
+        api.networks.append({"uuid": "e" * 32, "networkname": "JoshBox DVB-T", "max_streams": 3})
+        self.assertEqual(self.reconcile(api, [])["errors"], [])
+        self.assertEqual([(n["uuid"], n["networkname"]) for n in api.networks],
+                         [(old["uuid"], "JoshBox DVB-T")])
+        self.assertTrue(all(m["network"] == old["uuid"] for m in api.muxes))
+        # A network that holds muxes is never deleted, whatever its name.
+        api.networks.append({"uuid": "d" * 32, "networkname": "FetchLinux DVB-T", "max_streams": 3})
+        api.muxes.append({"uuid": "9" * 32, "network": "d" * 32, "iptv_url": "http://example.invalid/"})
+        self.reconcile(api, [])
+        self.assertEqual(len(api.networks), 2)
 
     def test_waits_for_scan_and_clock(self):
         api = FakeTvheadend(scanned=False)
