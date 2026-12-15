@@ -11,4 +11,5 @@ learn the new key from it), then sign with the new key and remove the old one la
 
 RELEASE_PUBLIC_KEYS = (
     # 64 hex digits per key, newest last (tools/make_release.py keygen adds them here)
+    "025d5e09415f6b3585e44cf1161b1f6c0f4fdc9eab72a07585cb4d16afeef188",  # added 2026-12-15
 )
