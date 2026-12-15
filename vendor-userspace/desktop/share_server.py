@@ -6,6 +6,9 @@
 * A UPnP/DLNA MediaServer (SSDP discovery + ContentDirectory Browse), so smart TVs, VLC
   ("Universal Plug'n'Play"), Kodi and Windows find "JoshBox recordings" by themselves.
 
+* Report a problem (http://<box>/report, desktop_report.py): a scrubbed, read-only report
+  with "Copy" and "Open a GitHub issue"; nothing is sent by the box.
+
 Nothing can be changed or deleted over the network, apart from /control (software update
 and restart, desktop_update.py). Requests are answered only from private
 (home network) addresses, and only while Settings > Share recordings is on. Files are named by
@@ -504,6 +507,21 @@ def handler(share, diagnostics=None, control=None, uploads=None):
                 return self.send(404, "Not found\n")
             self.send(200, data, "text/plain; charset=utf-8", [("Cache-Control", "no-store")])
 
+        def report_get(self):
+            """Report a problem (desktop_report): home network only, also while sharing is
+            off; read-only, built fresh from scrubbed state and logs, never cached."""
+            if not allowed_client(self.client_address[0]):
+                return self.send(403, "Only devices on the home network can use this server.\n")
+            if diagnostics is None:
+                return self.send(404, "Not found\n")
+            import desktop_report
+            facts, report = desktop_report.build(
+                diagnostics.state, list(diagnostics.live.values()), diagnostics.logs_dir, HOSTNAME,
+                desktop_report.tuner_summary(diagnostics.manager))
+            self.send(200, desktop_report.page(facts, report), "text/html; charset=utf-8",
+                      [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
+                       ("Referrer-Policy", "no-referrer")])
+
         def do_GET(self):
             path, _, query = self.path.partition("?")
             if path == "/status.json" or path == "/logs" or path.startswith("/logs/"):
@@ -516,6 +534,8 @@ def handler(share, diagnostics=None, control=None, uploads=None):
                 if path.endswith(".json"):
                     return self.send(200, json.dumps(uploads.jobs(), indent=1), "application/json; charset=utf-8")
                 return self.send(200, uploads.page(), "text/html; charset=utf-8", [("Cache-Control", "no-store")])
+            if path == "/report":
+                return self.report_get()
             if path == "/control":
                 if not allowed_client(self.client_address[0]):
                     return self.send(403, "Only devices on the home network can use this server.\n")

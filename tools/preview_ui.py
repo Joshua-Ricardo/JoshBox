@@ -80,11 +80,20 @@ def menus(now):
         menu.tab = MAIN.index(tab)
         menu.resume_lookup = lambda r: 1260000 if r.title == "The Late Movie" else None
         menu.library_view = lambda: group_library(recordings, [recordings[2]], [growing])
-        menu.settings_rows = lambda: [("Learn remote buttons", "25 learned"), ("TV guide region", "Sydney"),
-                                      ("Recording light", "GPIO 38 + internet light"),
-                                      ("Test the front lights", "Shows each light in turn"),
-                                      ("Share recordings on the network", "On"),
-                                      ("Recordings on your network", "http://joshbox.local/  ·  http://192.168.1.40/")]
+        top = [("What's new", "About this update, and what to try next"),
+               ("Software update", "All up to date"),
+               ("Recordings on your network", "http://joshbox.local/  ·  http://192.168.1.40/"),
+               ("Report a problem", "Open http://joshbox.local/report on a phone"),
+               ("Restart JoshBox", "Press OK twice"),
+               ("Advanced", "Remote, guide region, TV control, lights, sharing")]
+        advanced = [("Learn remote buttons", "25 learned"), ("TV guide region", "Sydney"),
+                    ("Switch the TV off and on with JoshBox", "On (HDMI-CEC)"),
+                    ("Test HDMI-CEC", "Finds what your TV responds to (now HDMI 1)"),
+                    ("Recording light", "GPIO 38 + internet light"),
+                    ("Test the front lights", "Shows each light in turn"),
+                    ("Share recordings on the network", "On"),
+                    ("Update source", "Not set")]
+        menu.settings_rows = lambda: advanced if menu.in_advanced else top
         menu.home_lines = lambda: [("Recording now", "Sport Tonight", "Nine"),
                                    ("Live TV", "52 channels", "52 in the guide"),
                                    ("Storage", "812 GB free", "Internal hard drive"),
@@ -135,6 +144,19 @@ def menus(now):
     menu = base("Settings")
     menu.setting = 2
     shots["settings"] = (menu, ())
+    menu = base("Settings")
+    menu.setting, menu.settings_advanced = 1, True
+    shots["settings-advanced"] = (menu, ())
+    import desktop_report
+    menu = base("Settings")
+    menu.setting = 3
+    facts = {"box": "joshbox", "version": "2026.12.15", "uptime": "3 h 12 min",
+             "storage": "812 GB free of 1000 GB",
+             "recorder": "HDD, clock OK, 52 channels, 1 recording now, next recording in 2 h 5 min",
+             "restarts": {"share": 1}, "tracebacks": [("native-desktop.log", ["ValueError: x"], 1)],
+             "problems": [], "failed_recordings": 0, "update": "All up to date [current], checked 5 min ago"}
+    menu.help = desktop_report.card(facts)
+    shots["report-problem"] = (menu, ())
     shots["system"] = (base("System"), ["Tuner service ready  4 tuners  1 busy", "TV channels 52",
                                          "Recorder HDD   812345 MiB free", "Recording now: Sport Tonight",
                                          "Clock from TDT   Wed 2026-12-09 8:45 PM AEDT",

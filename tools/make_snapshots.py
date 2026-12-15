@@ -32,7 +32,12 @@ SHOTS = [
     ("recordings-toasts", "On-screen messages", "Confirmations and warnings appear as brief messages."),
     ("recordings-help", "Help", "Press Info for the buttons available on the current screen."),
     ("playback", "Playback", "Watching a recording, with the on-screen progress bar."),
-    ("settings", "Settings", "Learn remote buttons, choose the guide region, lights and network sharing."),
+    ("settings", "Settings", "Everyday settings: what's new, software update, the network address, "
+     "Report a problem and Restart."),
+    ("settings-advanced", "Settings — Advanced", "One-time setup: learn remote buttons, guide region, "
+     "TV control (HDMI-CEC), lights, network sharing."),
+    ("report-problem", "Report a problem", "A short summary on the TV; the full report, with personal "
+     "details left out, is at http://joshbox.local/report."),
     ("system", "System", "A read-only status page: tuners, storage, clock source, kernel and free memory."),
     ("whats-new", "What's new", "Release notes shown in the box after an update."),
     ("splash", "Start-up", "The boot animation shown while JoshBox starts."),

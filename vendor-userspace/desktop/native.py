@@ -25,7 +25,7 @@ from desktop_live import LiveTV
 from desktop_playback import Playback, stop
 from desktop_stock import delete_stock, is_stock, stock_recordings, writable as stock_writable
 from desktop_services import MissedNotices, PvrPanels, delete_rule, rule_programmes
-from desktop_ui import CONTINUE, MAIN, Menu, desktop, group_library
+from desktop_ui import ADVANCED, CONTINUE, MAIN, Menu, desktop, group_library
 from desktop_cec import CecTest
 from desktop_update import IDLE_AFTER, Updater, busy_reason, restart as restart_box
 
@@ -280,31 +280,59 @@ def tv_power(standby, physical="1000", device=4, logical="4", command=CEC, metho
     return cec_command("standby" if standby else "on", physical, device, logical, command, method=method)
 
 
-def settings_rows(state_dir, remote, share_enabled, updater=None):
+def settings_rows(state_dir, remote, share_enabled, updater=None, advanced=False):
+    """Settings: everyday items, then Advanced; with advanced=True, the one-time setup
+    items (remote, guide region, lights, TV control, sharing, update source). The labels
+    are what the "setting" action in run() acts on."""
     current = owner_settings.load(state_dir)
+    if advanced:
+        rows = [("Learn remote buttons", f"{len(remote.learned)} learned"),
+                ("TV guide region", current["guide_region"] or "Off (aerial guide only)"),
+                ("Switch the TV off and on with JoshBox", "On (HDMI-CEC)" if current["tv_power"] else "Off"),
+                ("Test HDMI-CEC", f"Finds what your TV responds to (now HDMI {current['cec_physical'][0]})"),
+                ("Recording light", RECORD_LIGHT_LABELS.get(current.get("record_light"), "GPIO 38 + internet light")),
+                ("Test the front lights", "Shows each light in turn")]
+        if share_enabled:
+            rows.append(("Share recordings on the network", "On" if current["share"] else "Off"))
+        if updater is not None and updater.enabled():
+            try:
+                source = json.loads((Path(state_dir) / "update.json").read_text()).get("url", "")
+            except (OSError, ValueError, AttributeError):
+                source = ""
+            rows.append(("Update source", source or "Not set"))
+        return rows
     address = network_address()
-    rows = [("Learn remote buttons", f"{len(remote.learned)} learned"),
-            ("TV guide region", current["guide_region"] or "Off (aerial guide only)"),
-            ("Recording light", RECORD_LIGHT_LABELS.get(current.get("record_light"), "GPIO 38 + internet light")),
-            ("Test the front lights", "Shows each light in turn"),
-            ("Switch the TV off and on with JoshBox", "On (HDMI-CEC)" if current["tv_power"] else "Off"),
-            ("Test HDMI-CEC", f"Finds what your TV responds to (now HDMI {current['cec_physical'][0]})"),
-            ("What's new", "About this update, and what to try next")]
-    if share_enabled:
-        rows.append(("Share recordings on the network", "On" if current["share"] else "Off"))
+    rows = [("What's new", "About this update, and what to try next")]
+    if updater is not None and updater.enabled():
+        rows.append(("Software update", updater.label()))
     if address and share_enabled and current["share"]:
         rows.append(("Recordings on your network", f"http://{HOSTNAME}.local/  ·  http://{address}/"))
     else:
         rows.append(("Network address", address or "Not connected"))
-    if updater is not None and updater.enabled():
-        rows.append(("Software update", updater.label()))
-        try:
-            source = json.loads((Path(state_dir) / "update.json").read_text()).get("url", "")
-        except (OSError, ValueError, AttributeError):
-            source = ""
-        rows.append(("Update source", source or "Not set"))
+    rows.append(("Report a problem", f"Open http://{report_host()}.local/report on a phone"))
     rows.append(("Restart JoshBox", "Press OK twice"))
+    rows.append((ADVANCED, "Remote, guide region, TV control, lights, sharing"))
     return rows
+
+
+def report_host():
+    """The box's <name>.local (share_server's, which a branded build renames)."""
+    try:
+        from share_server import HOSTNAME as host
+    except ImportError:
+        host = HOSTNAME
+    return host
+
+
+def problem_card(state_dir):
+    """Settings › Report a problem: the scrubbed summary card (desktop_report)."""
+    import desktop_report
+    hdd_logs = owner_settings.HDD_JOSHBOX / "logs"
+    facts, _ = desktop_report.build(state_dir, desktop_report.LIVE_LOGS,
+                                    hdd_logs if hdd_logs.is_dir() else None, report_host(),
+                                    desktop_report.tuner_summary())
+    print("NATIVE_REPORT shown", flush=True)
+    return desktop_report.card(facts)
 
 
 def record_light(state_dir, network_up=network_address):
@@ -708,7 +736,7 @@ def run(menu, playback, renderer, panels=None, live=None, remote=None, state_dir
                                            f"unlocked at http://{HOSTNAME}.local/control")
                         print(f"NATIVE_DEVMODE {'on' if devmode.enabled(state_dir) else 'off'}", flush=True)
                     elif action == "setting" and state_dir is not None:
-                        label = settings_rows(state_dir, remote, share_enabled, updater)[menu.setting][0]
+                        label = menu.settings_rows()[menu.setting][0]
                         current = owner_settings.load(state_dir)
                         if label == "Learn remote buttons":
                             menu.learning, menu.setting = Learning(remote.learned), None
@@ -732,6 +760,8 @@ def run(menu, playback, renderer, panels=None, live=None, remote=None, state_dir
                         elif label == "Test the front lights":
                             light_test = [0, 0.0]
                             light_step()
+                        elif label == "Report a problem":
+                            menu.help = problem_card(state_dir)
                         elif label == "What's new":
                             import desktop_news
                             menu.help = desktop_news.card() or ("What's new", "Nothing written for this update", [])
@@ -1017,7 +1047,7 @@ def main():
     updater = Updater(state_dir, Path(owner_settings.__file__).with_name("update.py"),
                       stick=owner_settings.STICK,
                       download=owner_settings.HDD_JOSHBOX / "updates" if args.recorder == "hdd" else None)
-    menu.settings_rows = lambda: settings_rows(state_dir, remote, args.share, updater)
+    menu.settings_rows = lambda: settings_rows(state_dir, remote, args.share, updater, menu.in_advanced)
     # Background indexing waits during playback and live TV (the live buffer has its own
     # follower), so it never competes with pause and FF/RW.
     indexer = Indexer(ROOT, dvr_roots, busy=lambda: playback.process is not None or menu.watching
@@ -1048,8 +1078,8 @@ def main():
     if disk:
         menu.toast(disk, "error", seconds=30)
     if remote.needs_learning():
-        menu.toast("New buttons to learn: Channel up and down (Settings › Learn remote buttons)"
-                   if remote.version == 2 else "Teach JoshBox your remote: Settings › Learn remote buttons",
+        menu.toast("New remote buttons to learn: Settings › Advanced"
+                   if remote.version == 2 else "Teach JoshBox your remote: Settings › Advanced",
                    seconds=20)
     menu.home_lines = lambda: home_lines(menu, state_dir, monitor)
     panels = live = missed = None

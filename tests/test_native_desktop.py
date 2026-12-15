@@ -232,6 +232,42 @@ class NativeDesktopTest(unittest.TestCase):
         self.assertEqual(self.menu.information.description, "File missing")
 
 
+class SettingsRowsTest(unittest.TestCase):
+    """Settings keeps everyday items at the top and moves one-time setup to Advanced."""
+    EVERYDAY = ["What's new", "Software update", "Network address", "Report a problem", "Restart JoshBox",
+                "Advanced"]
+    ONE_TIME = ["Learn remote buttons", "TV guide region", "Switch the TV off and on with JoshBox",
+                "Test HDMI-CEC", "Recording light", "Test the front lights", "Share recordings on the network",
+                "Update source"]
+
+    def rows(self, advanced, share=True, updates=True):
+        remote = type("Remote", (), {"learned": {"ok": 1}})()
+        updater = type("Updater", (), {"enabled": lambda self: updates, "label": lambda self: "All up to date"})()
+        with tempfile.TemporaryDirectory() as state, \
+                patch.dict(native["settings_rows"].__globals__, network_address=lambda: None):
+            return native["settings_rows"](state, remote, share, updater, advanced)
+
+    def test_split(self):
+        top, advanced = self.rows(False), self.rows(True)
+        self.assertEqual([label for label, _ in top], self.EVERYDAY)
+        self.assertEqual([label for label, _ in advanced], self.ONE_TIME)
+        self.assertEqual(top[-1][0], native["ADVANCED"])  # Advanced is at the bottom
+        self.assertIn("/report", dict(top)["Report a problem"])
+
+    def test_optional_rows(self):
+        self.assertNotIn("Software update", dict(self.rows(False, updates=False)))
+        advanced = dict(self.rows(True, share=False, updates=False))
+        self.assertNotIn("Share recordings on the network", advanced)
+        self.assertNotIn("Update source", advanced)
+
+    def test_every_setting_still_has_its_action(self):
+        source = (Path(__file__).resolve().parents[1] / "vendor-userspace/desktop/native.py").read_text()
+        for label in self.ONE_TIME + self.EVERYDAY:
+            if label in ("Network address", "Advanced"):
+                continue  # information only / opened by desktop_ui
+            self.assertIn(f'label == "{label}"', source.replace("\\'", "'"), label)
+
+
 class MediaTest(unittest.TestCase):
     def test_discovery_metadata_index_and_links(self):
         with tempfile.TemporaryDirectory() as temp:

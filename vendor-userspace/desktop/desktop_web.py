@@ -9,7 +9,8 @@ BRAND = "JoshBox"
 
 # Top bar + links shared by every page. Kept small and dependency-free (inline <style>) so the
 # pages work with no extra requests, which matters on the box's tiny HTTP server.
-NAV = (("/", "Recordings"), ("/upload", "Upload"), ("/control", "Control"), ("/logs/", "Logs"))
+NAV = (("/", "Recordings"), ("/upload", "Upload"), ("/control", "Control"), ("/logs/", "Logs"),
+       ("/report", "Report a problem"))
 
 STYLE = """
 :root{--bg:#f5f7fa;--card:#fff;--ink:#17212b;--muted:#5b6b7a;--line:#e3e8ee;
@@ -39,6 +40,8 @@ table{border-collapse:collapse;width:100%}th{text-align:left;color:var(--muted);
 padding:.3rem .8rem .3rem 0;vertical-align:top}td{padding:.3rem .8rem .3rem 0;vertical-align:top}
 button{font:inherit;padding:.5rem 1.1rem;border:0;border-radius:8px;background:var(--accent);
 color:#fff;cursor:pointer}button:hover{filter:brightness(1.05)}
+a.button{display:inline-block;padding:.5rem 1.1rem;border-radius:8px;background:#24292f;color:#fff}
+a.button:hover{text-decoration:none;filter:brightness(1.2)}
 form{display:inline-block;margin:.3rem .5rem .3rem 0}
 input[type=url],input[name=url]{font:inherit;padding:.45rem .6rem;border:1px solid #b9c4d0;
 border-radius:8px;min-width:16rem;max-width:100%}

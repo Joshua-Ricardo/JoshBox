@@ -95,6 +95,7 @@ MAIN = tuple(app.name for app in APPS)
 TAB_LABELS = {"TV Guide": "Guide"}
 TOAST_SECONDS = 4.0
 TOAST_LIMIT = 3
+ADVANCED = "Advanced"  # the Settings row that opens the one-time setup items
 
 
 def clock_text(moment=None, *, seconds=False):
@@ -182,9 +183,11 @@ class Menu:
         self.digits = ""
         self.learning = None  # desktop_remote.Learning while learning buttons
         self.system_taps = 0  # consecutive OK presses on the System tab (hidden dev-mode toggle)
-        # Settings: rows of (label, value) from native.py; OK returns "setting".
+        # Settings: rows of (label, value) from native.py; OK returns "setting". The last
+        # row, Advanced, opens the one-time setup items (native.py reads settings_advanced).
         self.settings_rows = lambda: ()
         self.setting = None
+        self.settings_advanced = False
         # TV Guide grid (desktop_guide): channels down, half hours across.
         self.guide = Guide()
         self.cursor = None  # GuideCursor while the grid has focus
@@ -239,6 +242,11 @@ class Menu:
     @property
     def recordings_choices(self):
         return 1 + ("DVR Jobs" in self.service_status) + ("Rules" in self.service_status)
+
+    @property
+    def in_advanced(self):
+        """True while Settings › Advanced is open."""
+        return self.settings_advanced and self.setting is not None
 
     @property
     def in_list(self):
@@ -450,13 +458,21 @@ class Menu:
             elif key == "back":
                 self.programme = None
         elif self.setting is not None:
-            rows = len(self.settings_rows())
+            rows = self.settings_rows()
             if key == "up":
                 self.setting = max(0, self.setting - 1)
             elif key == "down":
-                self.setting = min(rows - 1, self.setting + 1)
+                self.setting = min(len(rows) - 1, self.setting + 1)
+            elif key == "ok" and not self.in_advanced and rows[self.setting][0] == ADVANCED:
+                self.settings_advanced, self.setting = True, 0
+                return "draw"
             elif key == "ok":
                 return "setting"
+            elif key == "back" and self.in_advanced:
+                self.settings_advanced = False  # back to Settings, on the Advanced row
+                labels = [label for label, _ in self.settings_rows()]
+                self.setting = labels.index(ADVANCED) if ADVANCED in labels else 0
+                return "draw"
             elif key == "back":
                 self.setting = None
         elif self.recording is not None:
@@ -531,7 +547,7 @@ class Menu:
                 return "devmode"
             return "draw"
         elif key == "ok" and self.section == "Settings" and self.settings_rows():
-            self.setting = 0
+            self.setting, self.settings_advanced = 0, False
         elif key == "ok" and self.section == "Recordings":
             if self.recordings_choice:
                 panel = self.programme_panel
@@ -1322,7 +1338,7 @@ def guide_page(frame, menu):
         frame.text(x, panel_y + 74, source or "The internet guide downloads a minute or two after start-up",
                    SMALL, MUTED, width=room)
         frame.text(x, panel_y + 100, menu.service_status.get("TV Guide", "")
-                   or "Choose a region in Settings › TV guide region if none is set", SMALL, MUTED,
+                   or "Choose a region in Settings › Advanced › TV guide region if none is set", SMALL, MUTED,
                    width=room)
         return
     if item is None:
@@ -1436,7 +1452,7 @@ def scheduled_summary(jobs):
 
 
 def settings_page(frame, menu):
-    frame.text(LEFT, CONTENT_TOP, "Settings", HEADING, TEXT)
+    frame.text(LEFT, CONTENT_TOP, "Settings › Advanced" if menu.in_advanced else "Settings", HEADING, TEXT)
     rows = list(menu.settings_rows())
 
     def draw(frame, index, y, chosen):
@@ -1511,7 +1527,10 @@ def screen(menu, system=(), status=None):
             hint = "OK open  ·  Info help: deleting and other buttons  ·  ◀ ▶ sections"
     elif section == "Settings":
         settings_page(frame, menu)
-        hint = "OK change  ·  Back return" if menu.setting is not None else hint
+        if menu.in_advanced:
+            hint = "OK change  ·  Back to Settings"
+        elif menu.setting is not None:
+            hint = "OK change  ·  Back return"
     elif section == "System":
         system_page(frame, system)
     if hint is not None:
