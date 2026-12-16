@@ -195,6 +195,9 @@ field, the `update.json` override (and extra `public_key`), reinstalling the sam
 (never an older one), and
 shows the box's control key on the System tab.
 
+Turning developer mode **off** erases the update-server override in `update.json`, so the box
+is back on GitHub releases (and starts from GitHub if developer mode is turned on again).
+
 - **On:** TV › **System** tab › press **OK five times** (again to turn off); or a stick prepared
   with the hidden flag, `python3 setup/joshbox_setup.py prepare --dev --stick /media/usb --go`
   (writes `joshbox-state/devmode`; copied to the HDD on boot, `JOSHBOX_DEVMODE_FROM_STICK`).

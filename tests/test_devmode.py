@@ -34,6 +34,31 @@ class DevModeTest(unittest.TestCase):
         self.assertFalse(devmode.enabled(None))
         self.assertFalse(devmode.enabled(self.dir / "does-not-exist"))
 
+    def test_turning_off_forgets_the_local_update_server(self):
+        # Owner request 2026-12-16: a local server only in developer mode; off = GitHub.
+        import json
+        devmode.enable(self.dir)
+        config = {"url": "http://192.0.2.7:8765/", "source": "url", "public_key": "ab" * 32}
+        (self.dir / "update.json").write_text(json.dumps(config))
+        devmode.disable(self.dir)
+        self.assertEqual(json.loads((self.dir / "update.json").read_text()),
+                         {"public_key": "ab" * 32})
+        sys.path.insert(0, str(ROOT))
+        from pvr.update import RELEASE_REPO, load_config
+        devmode.enable(self.dir)  # on again: starts from GitHub, not the old address
+        self.assertEqual(load_config(self.dir, built_in=["cd" * 32])["source"], "GitHub " + RELEASE_REPO)
+
+    def test_tidy_at_start(self):
+        import json
+        (self.dir / "update.json").write_text(json.dumps({"source": "github", "github": "a/b"}))
+        devmode.enable(self.dir)
+        devmode.tidy(self.dir)  # developer mode on: kept
+        self.assertIn("github", json.loads((self.dir / "update.json").read_text()))
+        (self.dir / "devmode").unlink()  # e.g. removed by hand, or by an older build
+        devmode.tidy(self.dir)
+        self.assertEqual(json.loads((self.dir / "update.json").read_text()), {})
+        devmode.tidy(self.dir / "missing")  # no state folder: no crash
+
     def test_disable_is_idempotent(self):
         devmode.disable(self.dir)  # nothing there yet
         self.assertFalse(devmode.enabled(self.dir))

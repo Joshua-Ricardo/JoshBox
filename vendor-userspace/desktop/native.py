@@ -1048,6 +1048,8 @@ def main():
     remote = Remote(state_dir if state_dir.is_dir() else None)
     if (Path(ROOT) / CEC[-1].lstrip("/")).is_file():  # CEC runs inside the tuner chroot
         cec_probe(state_dir=state_dir)
+    import devmode
+    devmode.tidy(state_dir)  # developer mode off: updates only from GitHub releases
     updater = Updater(state_dir, Path(owner_settings.__file__).with_name("update.py"),
                       stick=owner_settings.STICK,
                       download=owner_settings.HDD_JOSHBOX / "updates" if args.recorder == "hdd" else None)
