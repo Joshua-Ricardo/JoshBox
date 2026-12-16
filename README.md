@@ -59,6 +59,8 @@ on the same network picks it up straight away.
 
 ## Developing and releasing
 
+- [`HOWTO.md`](HOWTO.md): **start here.** Short checklists: make a release, test on your box,
+  fix a bad release, set up a new box, recover a stuck box.
 - [`dev/README.md`](dev/README.md): repo map, how the box boots and runs, build, test, UI
   preview, deploy to a box, developer mode.
 - [`RELEASING.md`](RELEASING.md): versioning, building and signing a release, the update

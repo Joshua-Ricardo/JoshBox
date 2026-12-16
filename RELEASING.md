@@ -6,6 +6,8 @@ testing on a box in developer mode. A release is the USB payload (`build/usb/jos
 manifest signed with **Ed25519**. Boxes hold only the public key, so nothing on a box can sign
 a release.
 
+Just want the steps? See [HOWTO.md](HOWTO.md). This file explains how it works.
+
 ## Keys
 
 | Key | Where | What it does |
