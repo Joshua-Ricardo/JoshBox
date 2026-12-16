@@ -53,7 +53,11 @@ hardware or steps for no gain. Each box has its own key, so one box's key is no 
   stick and the one running. It refuses an older or equal signed release, which it reports as
   "All up to date" with the reason in `update-status.json`. It also refuses any version that
   isn't a release version. A box running a developer build (`2026-12-15 10:00 abc123`) takes
-  any signed release. Developer mode turns the order check off.
+  any signed release. Developer mode allows reinstalling the same version but never an older
+  one (2026-12-16): once a bad release is replaced, no box can be talked back onto it.
+- **A bad release is fixed forward, never rolled back on the server.** Publish a higher
+  version with the fix (rc.1 broken → rc.2), then delete the bad release from GitHub. A box
+  that saved an offer of an older version forgets it and checks again.
 - Boxes fetch `releases/latest/download/`. GitHub never resolves that to a **pre-release**, so
   a pre-release reaches only developer-mode boxes pointed at it. To reach normal boxes, publish
   without `--prerelease` (an `-rc.N` version may be a full release).
@@ -175,9 +179,9 @@ The procedure (two releases from the same commit) is in [`dev/README.md`](dev/RE
 - **Automatic:** if an install is cut short and `joshbox/` is missing, the next run renames
   `joshbox.old` back.
 - **Manual:** only one previous version is kept. Put the stick in a computer and rename
-  `joshbox` to `joshbox.bad`, then `joshbox.old` to `joshbox`. Because of downgrade protection,
-  a normal box won't reinstall the version it rolled back from, but it will take the next
-  higher one.
+  `joshbox` to `joshbox.bad`, then `joshbox.old` to `joshbox`. The box will offer the bad
+  version again while it is the latest release, so publish a fixed, higher version (and
+  delete the bad one) before or straight after a manual roll-back.
 - **Stock:** remove the stick and the stock Fetch software boots.
 
 ## First install

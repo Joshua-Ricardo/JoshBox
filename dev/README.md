@@ -191,7 +191,8 @@ A shipped box is locked: `/control` is read-only and updates are pinned to `RELE
 `pvr/update.py` (`url`/`github` in `update.json` ignored), verified with the built-in Ed25519
 release key and never downgraded. Developer mode (a `devmode` marker in the state directory,
 `vendor-userspace/desktop/devmode.py`) unlocks Check / Install / Restart, the update-source
-field, the `update.json` override (and extra `public_key`), installing any signed version, and
+field, the `update.json` override (and extra `public_key`), reinstalling the same signed version
+(never an older one), and
 shows the box's control key on the System tab.
 
 - **On:** TV › **System** tab › press **OK five times** (again to turn off); or a stick prepared

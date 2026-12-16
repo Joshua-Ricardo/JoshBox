@@ -180,11 +180,23 @@ class Updater:
         return (self.stick / "joshbox").is_dir() and load_config(self.state_dir) is not None
 
     def status(self):
+        """The last check's result, or {} when it no longer applies: it offered a release that
+        is older than the one running (e.g. "ready: 0.1.0-rc.1" saved before the stick was
+        moved on to rc.2), so the TV checks again instead of repeating an old offer. An offer
+        equal to the running version stays: label() reads it as "All up to date"."""
         try:
             value = json.loads((self.state_dir / "update-status.json").read_text())
-            return value if isinstance(value, dict) else {}
         except (OSError, ValueError):
             return {}
+        if not isinstance(value, dict):
+            return {}
+        from pvr.update import release_version
+        offered, running = release_version(value.get("available", "")), \
+            release_version(self.running_version())
+        if (value.get("state") in ("ready", "available") and offered is not None
+                and running is not None and offered < running):
+            return {}
+        return value
 
     def label(self):
         if not self.enabled():

@@ -318,15 +318,48 @@ class DowngradeTest(ServedUpdate):
         self.assertEqual((status["state"], status["message"]),
                          ("error", "The update service offered something that isn't a release"))
 
-    def test_developer_mode_may_downgrade(self):
+    def test_developer_mode_never_downgrades(self):
+        # Owner request 2026-12-16: a bad release, once replaced, must not come back.
         (self.state / "devmode").write_text("test")
         self.configure()
         status = update.run(self.stick, self.state, True, self.tmp / "hdd", running="1.2.0")
-        self.assertEqual(status["state"], "ready")
-        self.assertEqual(update.current_version(self.stick), "1.1.0")
+        self.assertEqual(status["state"], "current", status)
+        self.assertEqual(update.current_version(self.stick), "1.2.0")
+
+    def test_developer_mode_may_reinstall_the_same_release(self):
+        (self.state / "devmode").write_text("test")
+        self.configure()
+        self.offer("1.2.0")
+        status = update.run(self.stick, self.state, False, running="1.1.9")
+        self.assertNotEqual(status["state"], "error", status)
+
+    def test_an_older_staged_offer_is_not_ready(self):
+        # 2026-12-16: the box ran rc.2 from a hand-written stick while joshbox.staged and the
+        # offer still named rc.1; it must say up to date, not "restart for rc.1".
+        self.offer("1.1.0")
+        (self.stick / "joshbox.staged").write_text("1.1.0\n")
+        status = update.run(self.stick, self.state, False, opener=self.github(), running="1.2.0")
+        self.assertEqual(status["state"], "current", status)
 
 
 class UpdaterTest(unittest.TestCase):
+    def test_a_stale_older_offer_is_forgotten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stick, state = Path(tmp) / "stick", Path(tmp) / "state"
+            (stick / "joshbox").mkdir(parents=True)
+            state.mkdir()
+            for saved in ("ready", "available"):
+                (state / "update-status.json").write_text(json.dumps(
+                    {"state": saved, "available": "0.1.0-rc.1",
+                     "message": "Update to version 0.1.0-rc.1: restart JoshBox"}))
+                updater = Updater(state, "update.py", stick=stick)
+                updater.running_version = lambda: "0.1.0-rc.2"
+                self.assertEqual(updater.status(), {}, saved)
+                updater.running_version = lambda: "0.1.0-rc.1"
+                self.assertEqual(updater.status()["available"], "0.1.0-rc.1")  # equal: kept (label() handles it)
+                updater.running_version = lambda: "0.0.9"
+                self.assertEqual(updater.status()["state"], saved)  # a real offer stays
+
     def test_label_after_the_restart(self):
         with tempfile.TemporaryDirectory() as tmp:
             stick, state = Path(tmp) / "stick", Path(tmp) / "state"

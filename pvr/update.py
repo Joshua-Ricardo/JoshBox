@@ -388,6 +388,15 @@ def run(stick, state, act, download_root=None, opener=urllib.request.urlopen, ru
     except (OSError, ValueError, UpdateError) as error:
         return write_status(state, state="error", installed=installed, source=source,
                             message=plain_error(error), detail=str(error)[:160])
+    # Never back to an older release, developer mode included (owner request 2026-12-16: a
+    # bad release, once replaced, must not come back). Checked before the "ready" answer, so a
+    # stale offer of an older version is never presented as an update.
+    have = newest(installed, running_version() if running is None else running)
+    offered = release_version(version)
+    if have is not None and offered is not None and offered < have[0]:
+        return write_status(state, state="current", message="All up to date", installed=installed,
+                            available=version, source=source, running=have[1], signed=method,
+                            detail=f"offered {version}, not newer than {have[1]}; ignored"[:160])
     staged_file = stick / "joshbox.staged"
     staged = staged_file.read_text().strip() if staged_file.is_file() else ""
     running = running_version() if running is None else running
@@ -403,7 +412,8 @@ def run(stick, state, act, download_root=None, opener=urllib.request.urlopen, ru
     # normal box. Developer builds ("2026-12-15 10:00 abc") have no release order, so a box
     # running one takes any signed release.
     have = newest(installed, running)
-    if not config["dev"] and have is not None and release_version(version) <= have[0]:
+    if have is not None and offered is not None and (offered <= have[0] if not config["dev"]
+                                                     else offered < have[0]):
         return write_status(state, state="current", message="All up to date",
                             detail=f"offered {version}, not newer than {have[1]}; ignored"[:160], **common)
     if not act:
